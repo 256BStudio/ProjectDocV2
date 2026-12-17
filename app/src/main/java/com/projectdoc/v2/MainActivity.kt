@@ -43,6 +43,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
@@ -391,7 +393,7 @@ private fun ProjectDocApp(
     }
     LaunchedEffect(Unit) {
         if(introVisible) {
-            delay(2400)
+            delay(3800)
             prefs.edit().putBoolean("intro_seen",true).apply()
             introVisible=false
         }
@@ -450,14 +452,34 @@ private fun ProjectDocApp(
 
 @Composable
 private fun IntroScreen() {
+    var showLogo by remember { mutableStateOf(false) }
+    var moveLogo by remember { mutableStateOf(false) }
     var showWord by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { delay(1350); showWord=true }
-    val logoAlpha by animateFloatAsState(if(showWord) 1f else 0.35f, animationSpec=tween(1200), label="pdFade")
-    val logoOffset by animateDpAsState(if(showWord) (-28).dp else 0.dp, animationSpec=tween(650), label="pdMove")
-    Box(Modifier.fillMaxSize().background(Color.Black),contentAlignment=Alignment.Center) {
-        Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            Text("PD",color=Color.White.copy(alpha=logoAlpha),fontSize=62.sp,fontWeight=FontWeight.Black,modifier=Modifier.offset(y=logoOffset))
-            if(showWord) Text("ProjectDoc",color=Color.White,fontSize=24.sp,fontWeight=FontWeight.Medium)
+    var fadeOut by remember { mutableStateOf(false) }
+    var hideBackground by remember { mutableStateOf(false) }
+    var typedWord by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        delay(180)
+        showLogo=true
+        delay(1250)
+        moveLogo=true
+        showWord=true
+        "ProjectDoc".forEach { character -> typedWord += character; delay(78) }
+        delay(300)
+        fadeOut=true
+        delay(350)
+        hideBackground=true
+    }
+    val logoAlpha by animateFloatAsState(if(!showLogo) 0f else if(fadeOut) 0f else 1f,animationSpec=tween(if(fadeOut)300 else 850),label="pdLogoFade")
+    val wordAlpha by animateFloatAsState(if(showWord&&!fadeOut)1f else 0f,animationSpec=tween(300),label="pdWordFade")
+    val logoOffset by animateDpAsState(if(moveLogo)(-92).dp else 0.dp,animationSpec=tween(550),label="pdLogoMove")
+    val backgroundAlpha by animateFloatAsState(if(hideBackground)0f else 1f,animationSpec=tween(700),label="pdBackgroundFade")
+    Box(Modifier.fillMaxSize().background(Canvas),contentAlignment=Alignment.Center) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=backgroundAlpha)))
+        Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)) {
+            Image(painterResource(R.drawable.pd_logo),contentDescription="ProjectDoc PD logo",
+                modifier=Modifier.size(164.dp).alpha(logoAlpha).offset(y=logoOffset))
+            Text(typedWord,color=Color.White.copy(alpha=wordAlpha),fontSize=25.sp,fontWeight=FontWeight.SemiBold)
         }
     }
 }
@@ -467,7 +489,7 @@ private fun LoginScreen(u:String,onU:(String)->Unit,p:String,onP:(String)->Unit,
     Surface(Modifier.fillMaxSize(),color=Canvas) { Box(Modifier.fillMaxSize().padding(22.dp),contentAlignment=Alignment.Center) {
         Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(26.dp)).padding(24.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
-                Box(Modifier.background(DeepNavy,RoundedCornerShape(14.dp)).padding(horizontal=18.dp,vertical=12.dp)){Text("PD",color=Color.White,fontSize=26.sp,fontWeight=FontWeight.Black)}
+                Image(painterResource(R.drawable.pd_logo),contentDescription="ProjectDoc logo",modifier=Modifier.size(58.dp).padding(3.dp))
                 Spacer(Modifier.weight(1f)); Text("Coverage and Scanned Files Management System",color=Muted,fontSize=10.sp,modifier=Modifier.width(120.dp))
             }
             Spacer(Modifier.height(24.dp)); Text("Project DOC",color=DeepNavy,fontSize=28.sp,fontWeight=FontWeight.Black)
@@ -489,7 +511,27 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
     var fullName by remember { mutableStateOf("") }; var username by remember { mutableStateOf("") }; var password by remember { mutableStateOf("") }; var role by remember { mutableStateOf("coverage") }; var editingId by remember { mutableStateOf("") }; var editUsername by remember { mutableStateOf("") }; var editPassword by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }; var project by remember { mutableStateOf("") }; var lot by remember { mutableStateOf("") }; var region by remember { mutableStateOf("") }; var division by remember { mutableStateOf("") }; var schoolSearch by remember { mutableStateOf("") }
     var schools by remember { mutableStateOf(emptyList<SchoolOption>()) }; var canLoadMoreSchools by remember { mutableStateOf(false) }; var pickedSchools by remember { mutableStateOf(setOf<Long>()) }; var pickedPeople by remember { mutableStateOf(setOf<String>()) }
+    var projectOptions by remember { mutableStateOf(emptyList<String>()) }
+    var lotOptions by remember { mutableStateOf(emptyList<String>()) }
+    var regionOptions by remember { mutableStateOf(emptyList<String>()) }
+    var divisionOptions by remember { mutableStateOf(emptyList<String>()) }
     val tabs=listOf("Overview","Assign Projects","Accounts","Files")
+    LaunchedEffect(token) {
+        runCatching { SupabaseApi.catalogValues(token,"project_name") }.onSuccess { projectOptions=it }.onFailure { setNotice("Unable to load Project choices: ${it.message.orEmpty()}") }
+    }
+    LaunchedEffect(project) {
+        lot=""; region=""; division=""; lotOptions=emptyList(); regionOptions=emptyList(); divisionOptions=emptyList()
+        schools=emptyList(); pickedSchools=emptySet()
+        if(project.isNotBlank()) runCatching { SupabaseApi.catalogValues(token,"lot_name",project=project) }.onSuccess { lotOptions=it }
+    }
+    LaunchedEffect(project,lot) {
+        region=""; division=""; regionOptions=emptyList(); divisionOptions=emptyList(); schools=emptyList(); pickedSchools=emptySet()
+        if(project.isNotBlank()&&lot.isNotBlank()) runCatching { SupabaseApi.catalogValues(token,"region",project=project,lot=lot) }.onSuccess { regionOptions=it }
+    }
+    LaunchedEffect(project,lot,region) {
+        division=""; divisionOptions=emptyList(); schools=emptyList(); pickedSchools=emptySet()
+        if(project.isNotBlank()&&lot.isNotBlank()&&region.isNotBlank()) runCatching { SupabaseApi.catalogValues(token,"division",project=project,lot=lot,region=region) }.onSuccess { divisionOptions=it }
+    }
     LaunchedEffect(Unit) { runCatching { SupabaseApi.adminOverview(token) }.onSuccess{metrics=it}.onFailure{setNotice(it.message.orEmpty())}; runCatching{SupabaseApi.personnel(token)}.onSuccess{people=it}.onFailure{setNotice(it.message.orEmpty())}; runCatching{SupabaseApi.adminFiles(token)}.onSuccess{files=it}.onFailure{setNotice(it.message.orEmpty())}; runCatching{SupabaseApi.adminAssignments(token)}.onSuccess{activeAssignments=it}.onFailure{setNotice(it.message.orEmpty())} }
     Column(Modifier.fillMaxSize().background(Canvas)) {
         Column(Modifier.fillMaxWidth().background(DeepNavy,RoundedCornerShape(bottomStart=24.dp,bottomEnd=24.dp)).padding(18.dp)) {
@@ -540,10 +582,10 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
             }
             "Assign Projects" -> LazyColumn(Modifier.weight(1f).padding(16.dp),verticalArrangement=Arrangement.spacedBy(9.dp)) {
                 item{Heading("Assign Projects")}
-                item{OutlinedTextField(project,{project=it;lot="";region="";division=""},Modifier.fillMaxWidth(),label={Text("1. Project Name")},singleLine=true)}
-                item{OutlinedTextField(lot,{lot=it;region="";division=""},Modifier.fillMaxWidth(),label={Text("2. Lot Name")},singleLine=true,enabled=project.isNotBlank())}
-                item{OutlinedTextField(region,{region=it;division=""},Modifier.fillMaxWidth(),label={Text("3. Region")},singleLine=true,enabled=lot.isNotBlank())}
-                item{OutlinedTextField(division,{division=it},Modifier.fillMaxWidth(),label={Text("4. Division")},singleLine=true,enabled=region.isNotBlank())}
+                item{CatalogChoice("1. Project",project,projectOptions,true){project=it}}
+                item{CatalogChoice("2. Lot",lot,lotOptions,project.isNotBlank()){lot=it}}
+                item{CatalogChoice("3. Region",region,regionOptions,lot.isNotBlank()){region=it}}
+                item{CatalogChoice("4. Division",division,divisionOptions,region.isNotBlank()){division=it}}
                 item{OutlinedTextField(schoolSearch,{schoolSearch=it},Modifier.fillMaxWidth(),label={Text("5. Search Schools by SID or Name")},singleLine=true,enabled=division.isNotBlank())}
                 item{OutlinedButton(onClick={scope.launch{runCatching{SupabaseApi.searchSchools(token,schoolSearch,project,lot,region,division,0)}.onSuccess{schools=it;canLoadMoreSchools=it.size==100;pickedSchools=emptySet()}.onFailure{setNotice(it.message.orEmpty())}}},Modifier.fillMaxWidth(),enabled=division.isNotBlank()){Text("Search School Catalog")}}
                 if(canLoadMoreSchools) item{OutlinedButton(onClick={scope.launch{runCatching{SupabaseApi.searchSchools(token,schoolSearch,project,lot,region,division,schools.size)}.onSuccess{next->schools=schools+next;canLoadMoreSchools=next.size==100}.onFailure{setNotice(it.message.orEmpty())}}},Modifier.fillMaxWidth()){Text("Load More Schools")}}
@@ -715,6 +757,27 @@ private fun onGalleryForTask(
     done:(SchoolAssignment,String)->Boolean,saved:(SchoolAssignment,String)->Unit,notice:(String)->Unit
 ):()->Unit = {
     launch { uri -> runCatching{save(uri,school,task)}.onSuccess{saved(school,task);notice("Saved locally: $it")}.onFailure{notice(it.message.orEmpty())} }
+}
+
+@Composable
+private fun CatalogChoice(label:String,selected:String,options:List<String>,enabled:Boolean,onSelect:(String)->Unit) {
+    var expanded by remember(label,selected) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        Text(label,color=Ink,fontWeight=FontWeight.SemiBold,fontSize=11.sp)
+        Box(Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick={expanded=true},enabled=enabled&&options.isNotEmpty(),modifier=Modifier.fillMaxWidth(),
+                shape=RoundedCornerShape(12.dp),contentPadding=PaddingValues(horizontal=14.dp,vertical=13.dp)) {
+                Text(selected.ifBlank { if(enabled) "Choose $label" else "Choose previous level first" },
+                    modifier=Modifier.weight(1f),textAlign=androidx.compose.ui.text.style.TextAlign.Start,color=if(selected.isBlank())Muted else Ink)
+                Icon(Icons.Default.ArrowDropDown,"Choose $label")
+            }
+            DropdownMenu(expanded=expanded,onDismissRequest={expanded=false},modifier=Modifier.fillMaxWidth(0.88f).heightIn(max=320.dp)) {
+                options.forEach { option ->
+                    DropdownMenuItem(text={Text(option)},onClick={expanded=false;onSelect(option)})
+                }
+            }
+        }
+    }
 }
 
 @Composable private fun Metric(label:String,value:String,modifier:Modifier=Modifier){
