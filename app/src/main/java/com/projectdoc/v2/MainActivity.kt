@@ -19,6 +19,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.webkit.WebChromeClient
 import android.webkit.JavascriptInterface
+import android.util.Log
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import androidx.lifecycle.lifecycleScope
@@ -119,18 +120,44 @@ class MainActivity : ComponentActivity() {
     }
     private val driveSignIn = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == RESULT_OK) {
-            runCatching { GoogleSignIn.getSignedInAccountFromIntent(result.data).getResult(ApiException::class.java) }
-                .onSuccess { account ->
-                    prefs.edit().putString("drive_account",account.email.orEmpty()).apply()
-                    scheduleDriveSync()
-                    if (webReady) pushWebSnapshot(persist = true)
-                }
+            runCatching {
+                GoogleSignIn.getSignedInAccountFromIntent(result.data).getResult(ApiException::class.java)
+            }.onSuccess { account ->
+                prefs.edit().putString("drive_account", account.email.orEmpty()).apply()
+                scheduleDriveSync()
+                if (webReady) pushWebSnapshot(persist = true)
+                android.widget.Toast.makeText(this, "Google Drive connected.", android.widget.Toast.LENGTH_SHORT).show()
+            }.onFailure { error ->
+                Log.e("ProjectDocDrive", "Google Drive sign-in failed", error)
+                android.widget.Toast.makeText(
+                    this,
+                    "Google sign-in failed: ${(error as? ApiException)?.statusCode ?: error.localizedMessage ?: "Unknown error"}. Check the Google OAuth Android client and SHA-1 configuration.",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
+        } else if (result.resultCode == RESULT_CANCELED) {
+            android.widget.Toast.makeText(this, "Google Drive sign-in was cancelled.", android.widget.Toast.LENGTH_SHORT).show()
+        } else {
+            Log.e("ProjectDocDrive", "Unexpected sign-in result: ${result.resultCode}")
+            android.widget.Toast.makeText(this, "Google Drive sign-in could not start. Please check Google Play Services.", android.widget.Toast.LENGTH_LONG).show()
         }
     }
     private fun connectDrive() {
-        val options=GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
-            .requestEmail().requestScopes(Scope("https://www.googleapis.com/auth/drive")).build()
-        driveSignIn.launch(GoogleSignIn.getClient(this,options).signInIntent)
+        try {
+            val options = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+                .requestEmail()
+                .requestScopes(Scope("https://www.googleapis.com/auth/drive"))
+                .build()
+            val client = GoogleSignIn.getClient(this, options)
+            driveSignIn.launch(client.signInIntent)
+        } catch (error: Exception) {
+            Log.e("ProjectDocDrive", "Unable to launch Google Drive sign-in", error)
+            android.widget.Toast.makeText(
+                this,
+                "Unable to open Google sign-in: ${error.localizedMessage ?: "Unknown error"}",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+        }
     }
     private fun scheduleDriveSync() {
         val constraints=Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
@@ -166,9 +193,15 @@ class MainActivity : ComponentActivity() {
                 lifecycleScope.launch { refreshWebData() }
             }
         }
+        // Keep Android system bars visible and reserve their insets for the app content.
+        // Fullscreen caused the WebView to extend underneath the status/navigation controls.
         window.statusBarColor = android.graphics.Color.rgb(241,244,249)
         window.navigationBarColor = android.graphics.Color.rgb(241,244,249)
-        window.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            window.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
+                android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        }
+        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         webProfile = SupabaseApi.parseProfile(prefs.getString("profile", "").orEmpty())
         webToken = prefs.getString("access_token", "").orEmpty()
         webRefreshToken = prefs.getString("refresh_token", "").orEmpty()
