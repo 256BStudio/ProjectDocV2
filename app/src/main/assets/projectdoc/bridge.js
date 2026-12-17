@@ -95,7 +95,7 @@
     Native.login(username, password);
   };
 
-  window.signOut = function () { Native.signOut(); };
+  window.signOut = function () { state.tab = "overview"; state.selectedSchoolId = ""; Native.signOut(); };
   window.toggleOnline = function () {
     Native.refresh();
     showToast("Refreshing connection status…");
