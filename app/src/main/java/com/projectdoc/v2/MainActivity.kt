@@ -94,7 +94,7 @@ class MainActivity : ComponentActivity() {
         window.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         setContent {
             MaterialTheme(colorScheme = lightColorScheme(primary=Navy,onPrimary=Color.White,error=Red,background=Canvas,surface=Color.White)) {
-                ProjectDocApp(prefs,
+                ProjectDocApp(prefs, onConnectDrive={connectDrive()}, driveAccount=prefs.getString("drive_account","").orEmpty(),
                     onCamera = { cb -> photoResult=cb; camera.launch(null) },
                     onGallery = { cb -> galleryResult=cb; gallery.launch("image/*") },
                     onScanner = { cb ->
@@ -176,7 +176,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun ProjectDocApp(
-    prefs:android.content.SharedPreferences,
+    prefs:android.content.SharedPreferences, onConnectDrive:()->Unit, driveAccount:String,
     onCamera:(((Bitmap)->Unit)->Unit), onGallery:(((Uri)->Unit)->Unit), onScanner:(((Uri)->Unit)->Unit),
     savePhoto:(Bitmap,SchoolAssignment,String)->String, saveImage:(Uri,SchoolAssignment,String)->String, savePdf:(Uri,SchoolAssignment,String)->String, removeSubmission:(SchoolAssignment,String)->Boolean
 ) {
