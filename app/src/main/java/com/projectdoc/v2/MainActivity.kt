@@ -2,6 +2,7 @@ package com.projectdoc.v2
 
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import java.io.ByteArrayOutputStream
@@ -35,6 +36,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -311,12 +313,12 @@ private fun LoginScreen(u:String,onU:(String)->Unit,p:String,onP:(String)->Unit,
 
 @Composable
 private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTab:(String)->Unit,notice:String,setNotice:(String)->Unit,scope:CoroutineScope,signOut:()->Unit) {
-    var metrics by remember { mutableStateOf(JSONObject()) }; var people by remember { mutableStateOf(emptyList<DocProfile>()) }
+    var metrics by remember { mutableStateOf(JSONObject()) }; var people by remember { mutableStateOf(emptyList<DocProfile>()) }; var files by remember { mutableStateOf(emptyList<AdminFile>()) }; var fileSearch by remember { mutableStateOf("") }\n    val context=LocalContext.current
     var fullName by remember { mutableStateOf("") }; var username by remember { mutableStateOf("") }; var password by remember { mutableStateOf("") }; var role by remember { mutableStateOf("coverage") }
     var search by remember { mutableStateOf("") }; var project by remember { mutableStateOf("") }; var lot by remember { mutableStateOf("") }; var region by remember { mutableStateOf("") }; var division by remember { mutableStateOf("") }; var schoolSearch by remember { mutableStateOf("") }
     var schools by remember { mutableStateOf(emptyList<SchoolOption>()) }; var pickedSchools by remember { mutableStateOf(setOf<Long>()) }; var pickedPeople by remember { mutableStateOf(setOf<String>()) }
     val tabs=listOf("Overview","Assign Projects","Accounts","Files")
-    LaunchedEffect(Unit) { runCatching { SupabaseApi.adminOverview(token) }.onSuccess{metrics=it}.onFailure{setNotice(it.message.orEmpty())}; runCatching{SupabaseApi.personnel(token)}.onSuccess{people=it}.onFailure{setNotice(it.message.orEmpty())} }
+    LaunchedEffect(Unit) { runCatching { SupabaseApi.adminOverview(token) }.onSuccess{metrics=it}.onFailure{setNotice(it.message.orEmpty())}; runCatching{SupabaseApi.personnel(token)}.onSuccess{people=it}.onFailure{setNotice(it.message.orEmpty())}; runCatching{SupabaseApi.adminFiles(token)}.onSuccess{files=it}.onFailure{setNotice(it.message.orEmpty())} }
     Column(Modifier.fillMaxSize().background(Canvas)) {
         Column(Modifier.fillMaxWidth().background(DeepNavy,RoundedCornerShape(bottomStart=24.dp,bottomEnd=24.dp)).padding(18.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
@@ -369,7 +371,34 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
                 item{Button(onClick={scope.launch{runCatching{SupabaseApi.adminAction(token,JSONObject().put("action","assign_schools").put("profile_ids",JSONArray(pickedPeople)).put("school_catalog_ids",JSONArray(pickedSchools)))}.onSuccess{setNotice("Assignments saved.");pickedPeople=emptySet();pickedSchools=emptySet()}.onFailure{setNotice(it.message.orEmpty())}}},enabled=pickedSchools.isNotEmpty()&&pickedPeople.isNotEmpty(),modifier=Modifier.fillMaxWidth()){Text("Assign Selected Schools")}}
                 if(notice.isNotBlank())item{Text(notice,color=Navy,fontSize=12.sp)}
             }
-            else -> LazyColumn(Modifier.weight(1f).padding(16.dp)){item{Heading("School Files")};item{Text("File browsing and full-screen previews will populate when Drive sync is connected.",color=Muted)}}
+            else -> LazyColumn(Modifier.weight(1f).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                item{Heading("School Files")}
+                item{OutlinedTextField(fileSearch,{fileSearch=it},Modifier.fillMaxWidth(),label={Text("Search Project, Lot, SID, School or File")},singleLine=true)}
+                items(files.filter { f -> val q=fileSearch.trim(); q.isBlank() || listOf(f.project,f.lot,f.schoolId,f.schoolName,f.fileName,f.category).any{it.contains(q,true)} }) { file ->
+                    Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(14.dp)).padding(12.dp)) {
+                        Row(verticalAlignment=Alignment.CenterVertically) {
+                            Icon(if(file.mimeType=="application/pdf") Icons.Default.PictureAsPdf else Icons.Default.Image,"File type",tint=Navy)
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("${file.schoolId} - ${file.schoolName}",fontWeight=FontWeight.Bold,color=Ink,fontSize=12.sp)
+                                Text("${file.project} - ${file.lot} • ${file.region} • ${file.division}",fontSize=10.sp,color=Muted)
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(file.category,fontWeight=FontWeight.Bold,color=Navy,fontSize=12.sp)
+                        Text(file.fileName,color=Ink,fontSize=11.sp)
+                        Text("Uploaded By: ${file.uploader}",color=Muted,fontSize=10.sp)
+                        Text("Review Status: ${file.reviewStatus}",color=if(file.reviewStatus=="Approved")Green else if(file.reviewStatus=="Needs Revision")Red else Navy,fontWeight=FontWeight.Bold,fontSize=11.sp)
+                        Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(onClick={if(file.driveUrl.isNotBlank()) runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(file.driveUrl)))}.onFailure{setNotice("Unable to open Drive file.")} },enabled=file.driveUrl.isNotBlank(),modifier=Modifier.weight(1f)){Text("View File",fontSize=10.sp)}
+                            OutlinedButton(onClick={scope.launch{runCatching{SupabaseApi.reviewFile(token,file.id,"Approved")}.onSuccess{files=SupabaseApi.adminFiles(token);setNotice("File approved.")}.onFailure{setNotice(it.message.orEmpty())}}},modifier=Modifier.weight(1f)){Text("Approve",fontSize=10.sp)}
+                            OutlinedButton(onClick={scope.launch{runCatching{SupabaseApi.reviewFile(token,file.id,"Needs Revision")}.onSuccess{files=SupabaseApi.adminFiles(token);setNotice("Marked for revision.")}.onFailure{setNotice(it.message.orEmpty())}}},modifier=Modifier.weight(1f)){Text("Needs Revision",fontSize=9.sp)}
+                        }
+                    }
+                }
+                if(files.isEmpty()) item{Text("No uploaded submissions found yet.",color=Muted)}
+                if(notice.isNotBlank()) item{Text(notice,color=Navy,fontSize=11.sp)}
+            }
         }
         NavigationBar(containerColor=Color.White){tabs.forEach{t->NavigationBarItem(tab==t,{setTab(t)},icon={Icon(when(t){"Overview"->Icons.Default.Dashboard;"Assign Projects"->Icons.Default.Assignment;"Accounts"->Icons.Default.People;else->Icons.Default.Folder},t)},label={Text(t,fontSize=9.sp)})}}
     }
