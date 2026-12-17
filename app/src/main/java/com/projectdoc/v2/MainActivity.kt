@@ -569,7 +569,7 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
     val context=LocalContext.current
     var fullName by remember { mutableStateOf("") }; var username by remember { mutableStateOf("") }; var password by remember { mutableStateOf("") }; var role by remember { mutableStateOf("coverage") }; var editingId by remember { mutableStateOf("") }; var editUsername by remember { mutableStateOf("") }; var editPassword by remember { mutableStateOf("") }
     var overviewSearch by remember { mutableStateOf("") }; var overviewExpanded by remember { mutableStateOf(false) }; var overviewPage by remember { mutableIntStateOf(0) }; var search by remember { mutableStateOf("") }; var project by remember { mutableStateOf("") }; var lot by remember { mutableStateOf("") }; var region by remember { mutableStateOf("") }; var division by remember { mutableStateOf("") }; var schoolSearch by remember { mutableStateOf("") }
-    var schools by remember { mutableStateOf(emptyList<SchoolOption>()) }; var canLoadMoreSchools by remember { mutableStateOf(false) }; var pickedSchools by remember { mutableStateOf(setOf<Long>()) }; var pickedPeople by remember { mutableStateOf(setOf<String>()) }
+    var schools by remember { mutableStateOf(emptyList<SchoolOption>()) }; var canLoadMoreSchools by remember { mutableStateOf(false) }; var pickedSchools by remember { mutableStateOf(setOf<Long>()) }; var pickedPeople by remember { mutableStateOf(setOf<String>()) }; var currentAssignmentsExpanded by remember { mutableStateOf(false) }
     var projectOptions by remember { mutableStateOf(emptyList<String>()) }
     var lotOptions by remember { mutableStateOf(emptyList<String>()) }
     var regionOptions by remember { mutableStateOf(emptyList<String>()) }
@@ -657,35 +657,63 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
             }
             "Assign Projects" -> LazyColumn(Modifier.weight(1f).padding(16.dp),verticalArrangement=Arrangement.spacedBy(9.dp)) {
                 item{Heading("Assign Projects")}
-                item{CatalogChoice("1. Project",project,projectOptions,true){project=it}}
-                item{CatalogChoice("2. Lot",lot,lotOptions,project.isNotBlank()){lot=it}}
-                item{CatalogChoice("3. Region",region,regionOptions,lot.isNotBlank()){region=it}}
-                item{CatalogChoice("4. Division",division,divisionOptions,region.isNotBlank()){division=it}}
+                item{
+                    Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(24.dp))
+                        .border(1.dp,Color(0xFFD0D8E2),RoundedCornerShape(24.dp)).padding(15.dp),
+                        verticalArrangement=Arrangement.spacedBy(9.dp)) {
+                        Heading("1. Select Project Details")
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            Column(Modifier.weight(1f)) { CatalogChoice("Project",project,projectOptions,true){project=it} }
+                            Column(Modifier.weight(1f)) { CatalogChoice("Lot",lot,lotOptions,project.isNotBlank()){lot=it} }
+                        }
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            Column(Modifier.weight(1f)) { CatalogChoice("Region",region,regionOptions,lot.isNotBlank()){region=it} }
+                            Column(Modifier.weight(1f)) { CatalogChoice("Division",division,divisionOptions,region.isNotBlank()){division=it} }
+                        }
+                    }
+                }
                 item{OutlinedTextField(schoolSearch,{schoolSearch=it},Modifier.fillMaxWidth(),label={Text("5. Search Schools by SID or Name")},singleLine=true,enabled=division.isNotBlank())}
                 item{OutlinedButton(onClick={scope.launch{runCatching{SupabaseApi.searchSchools(token,schoolSearch,project,lot,region,division,0)}.onSuccess{schools=it;canLoadMoreSchools=it.size==100;pickedSchools=emptySet()}.onFailure{setNotice(it.message.orEmpty())}}},Modifier.fillMaxWidth(),enabled=division.isNotBlank()){Text("Search School Catalog")}}
                 if(canLoadMoreSchools) item{OutlinedButton(onClick={scope.launch{runCatching{SupabaseApi.searchSchools(token,schoolSearch,project,lot,region,division,schools.size)}.onSuccess{next->schools=schools+next;canLoadMoreSchools=next.size==100}.onFailure{setNotice(it.message.orEmpty())}}},Modifier.fillMaxWidth()){Text("Load More Schools")}}
-                item{Row(verticalAlignment=Alignment.CenterVertically){Text("Schools (${schools.size})",fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));TextButton(onClick={pickedSchools=if(pickedSchools.size==schools.size)emptySet() else schools.map{it.id}.toSet()}){Text("Select All / Unselect All")}}}
+                item{Row(verticalAlignment=Alignment.CenterVertically){Text("Schools (${schools.size})",fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));Row{TextButton(onClick={pickedSchools=schools.map{it.id}.toSet()}){Text("Select All")};TextButton(onClick={pickedSchools=emptySet()}){Text("Unselect All")}}}}
                 items(schools){s->Row(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(12.dp)).clickable{pickedSchools=if(s.id in pickedSchools)pickedSchools-s.id else pickedSchools+s.id}.padding(8.dp),verticalAlignment=Alignment.CenterVertically){
                     Checkbox(s.id in pickedSchools,{v->pickedSchools=if(v)pickedSchools+s.id else pickedSchools-s.id})
                     Column{Text("${s.sid} - ${s.name}",fontWeight=FontWeight.Bold,fontSize=12.sp);Text("${s.project} - ${s.lot} • ${s.region} • ${s.division}",fontSize=10.sp,color=Muted)}
                 }}
                 item{Heading("Assign To Personnel")}
-                item{TextButton(onClick={pickedPeople=if(pickedPeople.size==people.count{it.active&&it.role!="admin"})emptySet() else people.filter{it.active&&it.role!="admin"}.map{it.id}.toSet()}){Text("Select All / Unselect All")}}
-                items(people.filter{it.active&&it.role!="admin"}){person->Row(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(12.dp)).padding(8.dp),verticalAlignment=Alignment.CenterVertically){
-                    Checkbox(person.id in pickedPeople,{v->pickedPeople=if(v)pickedPeople+person.id else pickedPeople-person.id})
-                    Column{Text(person.displayName,fontWeight=FontWeight.Bold);Text("@${person.username} • ${person.role}",fontSize=10.sp,color=Muted)}
-                }}
-                item{Button(onClick={scope.launch{runCatching{SupabaseApi.adminAction(token,JSONObject().put("action","assign_schools").put("profile_ids",JSONArray(pickedPeople)).put("school_catalog_ids",JSONArray(pickedSchools)))}.onSuccess{setNotice("Assignments saved.");pickedPeople=emptySet();pickedSchools=emptySet();activeAssignments=SupabaseApi.adminAssignments(token);metrics=SupabaseApi.adminOverview(token)}.onFailure{setNotice(it.message.orEmpty())}}},enabled=pickedSchools.isNotEmpty()&&pickedPeople.isNotEmpty(),modifier=Modifier.fillMaxWidth()){Text("Assign Selected Schools")}}
-                item{Heading("Current Active School Assignments")}
-                item{OutlinedTextField(assignmentSearch,{assignmentSearch=it},Modifier.fillMaxWidth(),label={Text("Search by Personnel, SID, School or Project")},singleLine=true)}
-                items(activeAssignments.filter { a -> val q=assignmentSearch.trim(); q.isBlank() || listOf(a.displayName,a.username,a.project,a.lot,a.schoolId,a.schoolName,a.region,a.division,a.type).any{it.contains(q,true)} }) { assignment ->
-                    Row(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(12.dp)).padding(10.dp),verticalAlignment=Alignment.CenterVertically) {
+                item{Row(verticalAlignment=Alignment.CenterVertically){Text("Accounts",fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));Row{TextButton(onClick={pickedPeople=people.filter{it.active&&it.role!="admin"}.map{it.id}.toSet()}){Text("Select All")};TextButton(onClick={pickedPeople=emptySet()}){Text("Unselect All")}}}}
+                items(people.filter{it.role!="admin"}){person->
+                    Row(Modifier.fillMaxWidth().background(Color(0xFFEEF2F6),RoundedCornerShape(12.dp))
+                        .border(1.dp,Color(0xFFD0D8E2),RoundedCornerShape(12.dp)).padding(8.dp),
+                        verticalAlignment=Alignment.CenterVertically) {
+                        Checkbox(person.id in pickedPeople,{v->pickedPeople=if(v)pickedPeople+person.id else pickedPeople-person.id},enabled=person.active)
                         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
-                            Text("${assignment.schoolId} - ${assignment.schoolName}",fontWeight=FontWeight.Bold,color=Ink,fontSize=11.sp)
-                            Text("${assignment.project} - ${assignment.lot} • ${assignment.region} • ${assignment.division}",fontSize=9.sp,color=Muted)
-                            Text("${assignment.displayName} (@${assignment.username}) • ${assignment.type.uppercase()}",fontSize=10.sp,color=Navy)
+                            Text(person.displayName,fontWeight=FontWeight.Bold,color=Ink,fontSize=12.sp)
+                            Text("@${person.username}",fontSize=10.sp,color=Muted,fontStyle=androidx.compose.ui.text.font.FontStyle.Italic)
                         }
-                        TextButton(onClick={scope.launch{runCatching{SupabaseApi.adminAction(token,JSONObject().put("action","remove_assignments").put("assignment_id",assignment.id))}.onSuccess{activeAssignments=SupabaseApi.adminAssignments(token);metrics=SupabaseApi.adminOverview(token);setNotice("School assignment removed. Submitted files were preserved.")}.onFailure{setNotice(it.message.orEmpty())}}}) { Text("Remove",color=Red,fontSize=10.sp) }
+                        Column(horizontalAlignment=Alignment.End,verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                            Text(person.role.replaceFirstChar{it.uppercase()},fontSize=10.sp,color=Navy,fontWeight=FontWeight.Bold)
+                            Text(if(person.active)"Active" else "Inactive",fontSize=10.sp,
+                                color=if(person.active)Green else Red,fontWeight=FontWeight.Bold)
+                        }
+                    }
+                }
+                item{Button(onClick={scope.launch{runCatching{SupabaseApi.adminAction(token,JSONObject().put("action","assign_schools").put("profile_ids",JSONArray(pickedPeople)).put("school_catalog_ids",JSONArray(pickedSchools)))}.onSuccess{setNotice("Assignments saved.");pickedPeople=emptySet();pickedSchools=emptySet();activeAssignments=SupabaseApi.adminAssignments(token);metrics=SupabaseApi.adminOverview(token)}.onFailure{setNotice(it.message.orEmpty())}}},enabled=pickedSchools.isNotEmpty()&&pickedPeople.isNotEmpty(),modifier=Modifier.fillMaxWidth()){Text("Assign Selected Schools")}}
+                item{TextButton(onClick={currentAssignmentsExpanded=!currentAssignmentsExpanded},modifier=Modifier.fillMaxWidth()) {
+                    Text(if(currentAssignmentsExpanded)"Hide Current Active School Assignments ▲" else "View Current Active School Assignments ▼")
+                }}
+                if(currentAssignmentsExpanded) {
+                    item{OutlinedTextField(assignmentSearch,{assignmentSearch=it},Modifier.fillMaxWidth(),label={Text("Search by Personnel, SID, School or Project")},singleLine=true)}
+                    items(activeAssignments.filter { a -> val q=assignmentSearch.trim(); q.isBlank() || listOf(a.displayName,a.username,a.project,a.lot,a.schoolId,a.schoolName,a.region,a.division,a.type).any{it.contains(q,true)} }) { assignment ->
+                        Row(Modifier.fillMaxWidth().background(Color(0xFFEEF2F6),RoundedCornerShape(12.dp))
+                            .border(1.dp,Color(0xFFD0D8E2),RoundedCornerShape(12.dp)).padding(10.dp),verticalAlignment=Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                                Text("${assignment.schoolId} - ${assignment.schoolName}",fontWeight=FontWeight.Bold,color=Ink,fontSize=11.sp)
+                                Text("${assignment.project} - ${assignment.lot} • ${assignment.region} • ${assignment.division}",fontSize=9.sp,color=Muted)
+                                Text("${assignment.displayName} (@${assignment.username}) • ${assignment.type.uppercase()}",fontSize=10.sp,color=Navy)
+                            }
+                            TextButton(onClick={scope.launch{runCatching{SupabaseApi.adminAction(token,JSONObject().put("action","remove_assignments").put("assignment_id",assignment.id))}.onSuccess{activeAssignments=SupabaseApi.adminAssignments(token);metrics=SupabaseApi.adminOverview(token);setNotice("School assignment removed. Submitted files were preserved.")}.onFailure{setNotice(it.message.orEmpty())}}}) { Text("Remove",color=Red,fontSize=10.sp) }
+                        }
                     }
                 }
                 if(notice.isNotBlank())item{Text(notice,color=Navy,fontSize=12.sp)}
