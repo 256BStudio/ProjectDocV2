@@ -80,7 +80,7 @@ class MainActivity : ComponentActivity() {
                     },
                     savePhoto = { b,s,t -> storePhoto(b,s,t) },
                     saveImage = { u,s,t -> storeGallery(u,s,t) },
-                    savePdf = { u,s,t -> storePdf(u,s,t) }
+                    savePdf = { u,s,t -> storePdf(u,s,t) },\n                    removeSubmission = { s,t -> removePending(s,t) }
                 )
             }
         }
@@ -90,9 +90,24 @@ class MainActivity : ComponentActivity() {
     private fun fileBase(s:SchoolAssignment,t:String):String { val category=when(t) { "Delivery Receipt (DR)"->"DR"; "Inspection and Acceptance Report (IAR)"->"IAR"; "Inventory Transfer Report (ITR)"->"ITR"; "Certificate of Complete Delivery (CCD)"->"CCD"; "Package/Item"->"Package Item"; else->t }; return "${clean(category)} ${clean(s.project)}_${clean(s.schoolId)}_${clean(s.schoolName)}" }
     private fun addPending(s:SchoolAssignment,t:String,name:String,mime:String,uri:String) {
         val a=JSONArray(prefs.getString("pending_files","[]"))
-        a.put(JSONObject().put("school_id",s.schoolId).put("school_name",s.schoolName).put("project",s.project)
+        a.put(JSONObject().put("school_catalog_id",s.schoolCatalogId).put("school_id",s.schoolId).put("school_name",s.schoolName).put("project",s.project)
             .put("task",t).put("file_name",name).put("mime_type",mime).put("local_uri",uri).put("created_at",System.currentTimeMillis()))
         prefs.edit().putString("pending_files",a.toString()).apply()
+    }
+    private fun removePending(s:SchoolAssignment,task:String):Boolean {
+        val old=JSONArray(prefs.getString("pending_files","[]"))
+        val kept=JSONArray()
+        var removed=false
+        for(i in 0 until old.length()) {
+            val row=old.getJSONObject(i)
+            if(row.optLong("school_catalog_id")==s.schoolCatalogId && row.optString("task")==task) {
+                val raw=row.optString("local_uri")
+                runCatching { if(raw.startsWith("content://")) contentResolver.delete(Uri.parse(raw),null,null) else File(raw).delete() }
+                removed=true
+            } else kept.put(row)
+        }
+        prefs.edit().putString("pending_files",kept.toString()).apply()
+        return removed
     }
     private fun storePhoto(b:Bitmap,s:SchoolAssignment,t:String):String {
         val name=fileBase(s,t)+".jpg"
@@ -133,7 +148,10 @@ private fun ProjectDocApp(
     var online by remember { mutableStateOf(true) }; var notice by remember { mutableStateOf("") }
     var assignments by remember { mutableStateOf(emptyList<SchoolAssignment>()) }
     var selectedSchool by remember { mutableStateOf<SchoolAssignment?>(null) }
-    var done by remember { mutableStateOf(setOf<String>()) }
+    var done by remember { mutableStateOf(buildSet {
+        val queue=JSONArray(prefs.getString("pending_files","[]"))
+        for(i in 0 until queue.length()) { val row=queue.getJSONObject(i); val sid=row.optLong("school_catalog_id"); val task=row.optString("task"); if(sid>0 && task.isNotBlank()) add("$sid:$task") }
+    }) }
     var pending by remember { mutableIntStateOf(JSONArray(prefs.getString("pending_files","[]")).length()) }
     val scope= rememberCoroutineScope()
 
@@ -173,7 +191,7 @@ private fun ProjectDocApp(
         prefs.edit().clear().apply(); profile=null; token=""; assignments=emptyList()
     } else PersonnelPanel(profile!!,assignments,online,pending,tab,{tab=it},selectedSchool,{selectedSchool=it;tab="Work"},
         onSignOut={prefs.edit().clear().apply();profile=null;token="";assignments=emptyList()},
-        onCamera=onCamera,onGallery=onGallery,onScanner=onScanner,savePhoto=savePhoto,saveImage=saveImage,savePdf=savePdf,
+        onCamera=onCamera,onGallery=onGallery,onScanner=onScanner,savePhoto=savePhoto,saveImage=saveImage,savePdf=savePdf,removeSubmission=removeSubmission,
         isDone={ school,task -> "${school.schoolCatalogId}:$task" in done },
         onSaved={ school,task -> done=done+"${school.schoolCatalogId}:$task"; pending=JSONArray(prefs.getString("pending_files","[]")).length() })
 }
@@ -297,7 +315,7 @@ private fun PersonnelPanel(
                             Text(if(complete)"Status: Submitted Locally" else "Status: Incomplete",color=if(complete)Green else Red,fontWeight=FontWeight.Bold,fontSize=11.sp)
                             Text("File Name: ${if(complete)"Saved to phone upload queue" else "—"}",fontSize=10.sp,color=Muted)
                             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                                OutlinedButton(onClick={message="Remove from local queue is being connected to the sync manager."},enabled=complete,modifier=Modifier.weight(1f)){Text("Remove",fontSize=10.sp)}
+                                OutlinedButton(onClick={if(removeSubmission(selected,task))message="Local submission removed." else message="No local file found."},enabled=complete,modifier=Modifier.weight(1f)){Text("Remove",fontSize=10.sp)}
                                 OutlinedButton(onClick={onGalleryForTask(onGallery,selected,task,saveImage,isDone,onSaved){message=it}},modifier=Modifier.weight(1f)){Text("Gallery",fontSize=10.sp)}
                                 Button(onClick={
                                     if(photo) onCamera{b->runCatching{savePhoto(b,selected,task)}.onSuccess{onSaved(selected,task);message="Saved locally: $it"}.onFailure{message=it.message.orEmpty()}}
