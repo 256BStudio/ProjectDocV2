@@ -1,139 +1,351 @@
 package com.projectdoc.v2
 
+import android.content.ContentValues
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Bundle
+import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.lightColorScheme
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanningOptions
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 
 private val Navy = Color(0xFF143B75)
 private val DeepNavy = Color(0xFF0B2347)
 private val Canvas = Color(0xFFF1F4F9)
 private val Red = Color(0xFFC62828)
+private val Green = Color(0xFF167447)
+private val Ink = Color(0xFF071936)
+private val Muted = Color(0xFF65748B)
 
 class MainActivity : ComponentActivity() {
+    private val prefs by lazy { getSharedPreferences("projectdoc_v2", Context.MODE_PRIVATE) }
+    private var photoResult: ((Bitmap) -> Unit)? = null
+    private var galleryResult: ((Uri) -> Unit)? = null
+    private var pdfResult: ((Uri) -> Unit)? = null
+    private val camera = registerForActivityResult(ActivityResultContracts.TakePicturePreview()) { it?.let { b -> photoResult?.invoke(b) } }
+    private val gallery = registerForActivityResult(ActivityResultContracts.GetContent()) { it?.let { u -> galleryResult?.invoke(u) } }
+    private val scanner = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        if (result.resultCode == RESULT_OK) GmsDocumentScanningResult.fromActivityResultIntent(result.data)?.pdf?.uri?.let { pdfResult?.invoke(it) }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.statusBarColor = android.graphics.Color.rgb(241,244,249)
+        window.navigationBarColor = android.graphics.Color.rgb(241,244,249)
+        window.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         setContent {
-            MaterialTheme(
-                colorScheme = lightColorScheme(
-                    primary = Navy,
-                    onPrimary = Color.White,
-                    error = Red,
-                    background = Canvas,
-                    surface = Color.White
+            MaterialTheme(colorScheme = lightColorScheme(primary=Navy,onPrimary=Color.White,error=Red,background=Canvas,surface=Color.White)) {
+                ProjectDocApp(prefs,
+                    onCamera = { cb -> photoResult=cb; camera.launch(null) },
+                    onGallery = { cb -> galleryResult=cb; gallery.launch("image/*") },
+                    onScanner = { cb ->
+                        pdfResult=cb
+                        val options=GmsDocumentScanningOptions.Builder().setGalleryImportAllowed(true).setPageLimit(30)
+                            .setResultFormats(GmsDocumentScanningOptions.RESULT_FORMAT_PDF)
+                            .setScannerMode(GmsDocumentScanningOptions.SCANNER_MODE_FULL).build()
+                        GmsDocumentScanning.getClient(options).getStartScanIntent(this)
+                            .addOnSuccessListener { scanner.launch(IntentSenderRequest.Builder(it).build()) }
+                    },
+                    savePhoto = { b,s,t -> storePhoto(b,s,t) },
+                    saveImage = { u,s,t -> storeGallery(u,s,t) },
+                    savePdf = { u,s,t -> storePdf(u,s,t) }
                 )
-            ) {
-                ProjectDocLogin()
             }
         }
+    }
+
+    private fun clean(s:String)=s.trim().replace(Regex("[^A-Za-z0-9 ._-]"),"").replace(Regex("\\s+")," ")
+    private fun fileBase(s:SchoolAssignment,t:String)="${clean(t)} ${clean(s.project)}_${clean(s.schoolId)}_${clean(s.schoolName)}"
+    private fun addPending(s:SchoolAssignment,t:String,name:String,mime:String,uri:String) {
+        val a=JSONArray(prefs.getString("pending_files","[]"))
+        a.put(JSONObject().put("school_id",s.schoolId).put("school_name",s.schoolName).put("project",s.project)
+            .put("task",t).put("file_name",name).put("mime_type",mime).put("local_uri",uri).put("created_at",System.currentTimeMillis()))
+        prefs.edit().putString("pending_files",a.toString()).apply()
+    }
+    private fun storePhoto(b:Bitmap,s:SchoolAssignment,t:String):String {
+        val name=fileBase(s,t)+".jpg"
+        val folder="Pictures/ProjectDocV2/${clean(s.project)}/${clean(s.schoolId)}_${clean(s.schoolName)}"
+        val values=ContentValues().apply { put(MediaStore.Images.Media.DISPLAY_NAME,name); put(MediaStore.Images.Media.MIME_TYPE,"image/jpeg"); put(MediaStore.Images.Media.RELATIVE_PATH,folder); put(MediaStore.Images.Media.IS_PENDING,1) }
+        val uri=contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values) ?: error("Cannot create photo")
+        contentResolver.openOutputStream(uri)?.use { if(!b.compress(Bitmap.CompressFormat.JPEG,92,it)) error("Photo save failed") } ?: error("Cannot write photo")
+        values.clear(); values.put(MediaStore.Images.Media.IS_PENDING,0); contentResolver.update(uri,values,null,null)
+        addPending(s,t,name,"image/jpeg",uri.toString()); return name
+    }
+    private fun storeGallery(src:Uri,s:SchoolAssignment,t:String):String {
+        val name=fileBase(s,t)+".jpg"
+        val values=ContentValues().apply { put(MediaStore.Images.Media.DISPLAY_NAME,name); put(MediaStore.Images.Media.MIME_TYPE,"image/jpeg"); put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/ProjectDocV2/${clean(s.project)}/${clean(s.schoolId)}_${clean(s.schoolName)}"); put(MediaStore.Images.Media.IS_PENDING,1) }
+        val dest=contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values) ?: error("Cannot create photo")
+        contentResolver.openInputStream(src).use { input -> contentResolver.openOutputStream(dest).use { output -> if(input==null||output==null) error("Cannot read selected image"); input.copyTo(output) } }
+        values.clear(); values.put(MediaStore.Images.Media.IS_PENDING,0); contentResolver.update(dest,values,null,null)
+        addPending(s,t,name,"image/jpeg",dest.toString()); return name
+    }
+    private fun storePdf(src:Uri,s:SchoolAssignment,t:String):String {
+        val dir=File(getExternalFilesDir(android.os.Environment.DIRECTORY_DOCUMENTS),"ProjectDocV2/${clean(s.project)}/${clean(s.schoolId)}_${clean(s.schoolName)}")
+        dir.mkdirs(); val name=fileBase(s,t)+".pdf"; val file=File(dir,name)
+        contentResolver.openInputStream(src).use { input -> FileOutputStream(file).use { output -> if(input==null) error("Cannot read scanned PDF"); input.copyTo(output) } }
+        addPending(s,t,name,"application/pdf",file.absolutePath); return name
     }
 }
 
 @Composable
-private fun ProjectDocLogin() {
-    var username by rememberSaveable { mutableStateOf("") }
-    var password by rememberSaveable { mutableStateOf("") }
-    var message by rememberSaveable { mutableStateOf("Sign in using the account issued by your Project DOC administrator.") }
+private fun ProjectDocApp(
+    prefs:android.content.SharedPreferences,
+    onCamera:(((Bitmap)->Unit)->Unit), onGallery:(((Uri)->Unit)->Unit), onScanner:(((Uri)->Unit)->Unit),
+    savePhoto:(Bitmap,SchoolAssignment,String)->String, saveImage:(Uri,SchoolAssignment,String)->String, savePdf:(Uri,SchoolAssignment,String)->String
+) {
+    var profile by remember { mutableStateOf(SupabaseApi.parseProfile(prefs.getString("profile",null).orEmpty())) }
+    var token by remember { mutableStateOf(prefs.getString("access_token","").orEmpty()) }
+    var username by remember { mutableStateOf("") }; var password by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf("Sign in using the account issued by your Project DOC administrator.") }
+    var busy by remember { mutableStateOf(false) }; var tab by remember { mutableStateOf("Overview") }
+    var online by remember { mutableStateOf(true) }; var notice by remember { mutableStateOf("") }
+    var assignments by remember { mutableStateOf(emptyList<SchoolAssignment>()) }
+    var selectedSchool by remember { mutableStateOf<SchoolAssignment?>(null) }
+    var done by remember { mutableStateOf(setOf<String>()) }
+    var pending by remember { mutableIntStateOf(JSONArray(prefs.getString("pending_files","[]")).length()) }
+    val scope= rememberCoroutineScope()
 
-    Surface(modifier = Modifier.fillMaxSize(), color = Canvas) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(24.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color.White, RoundedCornerShape(24.dp))
-                    .padding(24.dp),
-                verticalArrangement = Arrangement.Center
-            ) {
-                Text(
-                    text = "PD",
-                    color = Color.White,
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.Black,
-                    modifier = Modifier
-                        .background(DeepNavy, RoundedCornerShape(16.dp))
-                        .padding(horizontal = 18.dp, vertical = 12.dp)
-                )
-                Spacer(Modifier.height(22.dp))
-                Text("Project DOC", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = DeepNavy)
-                Text("Workspace Login", fontSize = 16.sp, color = Navy, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(8.dp))
-                Text(message, color = Color(0xFF526174), fontSize = 13.sp)
-                Spacer(Modifier.height(24.dp))
-                OutlinedTextField(
-                    value = username,
-                    onValueChange = { username = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Username") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text)
-                )
-                Spacer(Modifier.height(14.dp))
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Password") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
-                )
-                Spacer(Modifier.height(22.dp))
-                Button(
-                    onClick = {
-                        message = if (username.isBlank() || password.isBlank()) {
-                            "Enter your username and password."
-                        } else {
-                            "Authentication service setup is pending. No credentials have been sent."
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth().height(52.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Navy),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Text("Login", fontWeight = FontWeight.Bold)
+    fun loadAssignments() {
+        val p=profile ?: return
+        scope.launch {
+            runCatching { SupabaseApi.assignments(token,p.id) }.onSuccess { rows ->
+                assignments=rows.distinctBy { it.schoolCatalogId }; online=true
+                prefs.edit().putString("cached_assignments",JSONArray().apply { assignments.forEach { s ->
+                    put(JSONObject().put("id",s.id).put("schoolCatalogId",s.schoolCatalogId).put("project",s.project).put("lot",s.lot)
+                        .put("region",s.region).put("division",s.division).put("schoolId",s.schoolId).put("schoolName",s.schoolName).put("type",s.type))
+                }.toString()).apply()
+            }.onFailure { online=false; notice="Offline mode: using saved assignments." }
+        }
+    }
+    LaunchedEffect(profile?.id) {
+        if(profile!=null) {
+            val cached=JSONArray(prefs.getString("cached_assignments","[]"))
+            assignments=buildList { for(i in 0 until cached.length()) { val o=cached.getJSONObject(i)
+                add(SchoolAssignment(o.optString("id"),o.optLong("schoolCatalogId"),o.optString("project"),o.optString("lot"),o.optString("region"),o.optString("division"),o.optString("schoolId"),o.optString("schoolName"),o.optString("type")))
+            } }
+            loadAssignments()
+        }
+    }
+
+    if(profile==null) LoginScreen(username,{username=it},password,{password=it},message,busy) {
+        if(username.isBlank()||password.isBlank()) message="Enter your username and password."
+        else { busy=true; scope.launch {
+            runCatching { SupabaseApi.login(username,password) }.onSuccess { result ->
+                profile=result.profile; token=result.accessToken
+                prefs.edit().putString("profile",SupabaseApi.profileJson(result.profile)).putString("access_token",result.accessToken).putString("refresh_token",result.refreshToken).apply()
+                message="Signed in."
+            }.onFailure { message=it.message ?: "Sign in failed." }
+            busy=false
+        } }
+    } else if(profile!!.role=="admin") AdminPanel(profile!!,token,online,tab,{tab=it},notice,{notice=it},scope) {
+        prefs.edit().clear().apply(); profile=null; token=""; assignments=emptyList()
+    } else PersonnelPanel(profile!!,assignments,online,pending,tab,{tab=it},selectedSchool,{selectedSchool=it;tab="Work"},
+        onSignOut={prefs.edit().clear().apply();profile=null;token="";assignments=emptyList()},
+        onCamera=onCamera,onGallery=onGallery,onScanner=onScanner,savePhoto=savePhoto,saveImage=saveImage,savePdf=savePdf,
+        isDone={ school,task -> "${school.schoolCatalogId}:$task" in done },
+        onSaved={ school,task -> done=done+"${school.schoolCatalogId}:$task"; pending=JSONArray(prefs.getString("pending_files","[]")).length() })
+}
+
+@Composable
+private fun LoginScreen(u:String,onU:(String)->Unit,p:String,onP:(String)->Unit,msg:String,busy:Boolean,login:()->Unit) {
+    Surface(Modifier.fillMaxSize(),color=Canvas) { Box(Modifier.fillMaxSize().padding(22.dp),contentAlignment=Alignment.Center) {
+        Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(26.dp)).padding(24.dp)) {
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Box(Modifier.background(DeepNavy,RoundedCornerShape(14.dp)).padding(horizontal=18.dp,vertical=12.dp)){Text("PD",color=Color.White,fontSize=26.sp,fontWeight=FontWeight.Black)}
+                Spacer(Modifier.weight(1f)); Text("Coverage and Scanned Files Management System",color=Muted,fontSize=10.sp,modifier=Modifier.width(120.dp))
+            }
+            Spacer(Modifier.height(24.dp)); Text("Project DOC",color=DeepNavy,fontSize=28.sp,fontWeight=FontWeight.Black)
+            Text("Workspace Login",color=Navy,fontWeight=FontWeight.Bold); Spacer(Modifier.height(8.dp)); Text(msg,color=Muted,fontSize=13.sp)
+            Spacer(Modifier.height(22.dp)); OutlinedTextField(u,onU,Modifier.fillMaxWidth(),label={Text("Username")},singleLine=true)
+            Spacer(Modifier.height(12.dp)); OutlinedTextField(p,onP,Modifier.fillMaxWidth(),label={Text("Password")},singleLine=true,visualTransformation=PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password))
+            Spacer(Modifier.height(20.dp)); Button(login,Modifier.fillMaxWidth().height(52.dp),enabled=!busy,shape=RoundedCornerShape(14.dp)) {
+                if(busy) CircularProgressIndicator(Modifier.size(18.dp),color=Color.White,strokeWidth=2.dp) else Text("Login",fontWeight=FontWeight.Bold)
+            }
+            Spacer(Modifier.height(14.dp)); Text("Account registration is controlled by the administrator.",color=Muted,fontSize=12.sp)
+        }
+    } }
+}
+
+@Composable
+private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTab:(String)->Unit,notice:String,setNotice:(String)->Unit,scope:CoroutineScope,signOut:()->Unit) {
+    var metrics by remember { mutableStateOf(JSONObject()) }; var people by remember { mutableStateOf(emptyList<DocProfile>()) }
+    var fullName by remember { mutableStateOf("") }; var username by remember { mutableStateOf("") }; var password by remember { mutableStateOf("") }; var role by remember { mutableStateOf("coverage") }
+    var search by remember { mutableStateOf("") }; var project by remember { mutableStateOf("") }; var lot by remember { mutableStateOf("") }; var region by remember { mutableStateOf("") }; var division by remember { mutableStateOf("") }; var schoolSearch by remember { mutableStateOf("") }
+    var schools by remember { mutableStateOf(emptyList<SchoolOption>()) }; var pickedSchools by remember { mutableStateOf(setOf<Long>()) }; var pickedPeople by remember { mutableStateOf(setOf<String>()) }
+    val tabs=listOf("Overview","Assign Projects","Accounts","Files")
+    LaunchedEffect(Unit) { runCatching { SupabaseApi.adminOverview(token) }.onSuccess{metrics=it}.onFailure{setNotice(it.message.orEmpty())}; runCatching{SupabaseApi.personnel(token)}.onSuccess{people=it}.onFailure{setNotice(it.message.orEmpty())} }
+    Column(Modifier.fillMaxSize().background(Canvas)) {
+        Column(Modifier.fillMaxWidth().background(DeepNavy,RoundedCornerShape(bottomStart=24.dp,bottomEnd=24.dp)).padding(18.dp)) {
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)){Text("ADMIN PANEL",color=Color(0xFFB9CBE5),fontSize=10.sp,fontWeight=FontWeight.Bold);Text("Welcome, Project Admin",color=Color.White,fontSize=21.sp,fontWeight=FontWeight.Bold);Text("Manage Personnel, Assign Projects, View School Files",color=Color(0xFFD7E2F2),fontSize=11.sp)}
+                IconButton(onClick=signOut){Icon(Icons.Default.Logout,"Sign Out",tint=Color.White)}
+            }
+            Row(verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(8.dp).background(if(online)Green else Red,RoundedCornerShape(50)));Spacer(Modifier.width(7.dp));Text(if(online)"Online" else "Offline",color=Color.White,fontSize=11.sp)}
+        }
+        when(tab) {
+            "Overview" -> LazyColumn(Modifier.weight(1f).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                item{Text("Admin Control Center",color=Ink,fontSize=21.sp,fontWeight=FontWeight.Bold)}
+                item{Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){Metric("Active Personnel",metrics.optInt("personnel").toString(),Modifier.weight(1f));Metric("Assigned Schools",metrics.optInt("schools").toString(),Modifier.weight(1f))}}
+                item{Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){Metric("Active Assignments",metrics.optInt("assignments").toString(),Modifier.weight(1f));Metric("Drive Files",metrics.optInt("uploaded").toString(),Modifier.weight(1f))}}
+                item{Heading("Personnel")}
+                items(people.filter{it.role!="admin"}){PersonRow(it)}
+                if(notice.isNotBlank())item{Text(notice,color=Red,fontSize=12.sp)}
+            }
+            "Accounts" -> LazyColumn(Modifier.weight(1f).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                item{Heading("Create Field Personnel")}
+                item{OutlinedTextField(fullName,{fullName=it},Modifier.fillMaxWidth(),label={Text("Full Name")},singleLine=true)}
+                item{OutlinedTextField(username,{username=it},Modifier.fillMaxWidth(),label={Text("Username")},singleLine=true)}
+                item{OutlinedTextField(password,{password=it},Modifier.fillMaxWidth(),label={Text("Temporary Password (8+ characters)")},singleLine=true,visualTransformation=PasswordVisualTransformation())}
+                item{Text("Personnel Access Type",fontWeight=FontWeight.SemiBold);Row{listOf("field" to "Field","coverage" to "Coverage","scanner" to "Scanner").forEach{(v,l)->FilterChip(role==v,{role=v},{Text(l)})}}}
+                item{Button(onClick={scope.launch{runCatching{SupabaseApi.adminAction(token,JSONObject().put("action","create_personnel").put("full_name",fullName).put("username",username).put("password",password).put("role",role))}.onSuccess{setNotice("Account created: $username");fullName="";username="";password="";people=SupabaseApi.personnel(token)}.onFailure{setNotice(it.message.orEmpty())}}},Modifier.fillMaxWidth()){Text("Create Personnel Account")}}
+                item{Heading("Active Personnel")};item{OutlinedTextField(search,{search=it},Modifier.fillMaxWidth(),label={Text("Search by Username")},singleLine=true)}
+                items(people.filter{it.role!="admin"&&(search.isBlank()||it.username.contains(search,true)||it.displayName.contains(search,true))}){person->
+                    PersonRow(person,onToggle={scope.launch{runCatching{SupabaseApi.adminAction(token,JSONObject().put("action","set_active").put("profile_id",person.id).put("is_active",!person.active))}.onSuccess{people=SupabaseApi.personnel(token);setNotice("Account updated.")}.onFailure{setNotice(it.message.orEmpty())}}},onRemove={scope.launch{runCatching{SupabaseApi.adminAction(token,JSONObject().put("action","remove_account").put("profile_id",person.id))}.onSuccess{people=SupabaseApi.personnel(token);setNotice("Account disabled; submission history preserved.")}.onFailure{setNotice(it.message.orEmpty())}}})
                 }
-                Spacer(Modifier.height(16.dp))
-                Text(
-                    "Account registration is controlled by the administrator.",
-                    color = Color(0xFF65748B),
-                    fontSize = 12.sp
-                )
+                if(notice.isNotBlank())item{Text(notice,color=Navy,fontSize=12.sp)}
+            }
+            "Assign Projects" -> LazyColumn(Modifier.weight(1f).padding(16.dp),verticalArrangement=Arrangement.spacedBy(9.dp)) {
+                item{Heading("Assign Projects")}
+                item{OutlinedTextField(project,{project=it},Modifier.fillMaxWidth(),label={Text("Project Name")},singleLine=true)}
+                item{OutlinedTextField(lot,{lot=it},Modifier.fillMaxWidth(),label={Text("Lot Name")},singleLine=true)}
+                item{OutlinedTextField(region,{region=it},Modifier.fillMaxWidth(),label={Text("Region")},singleLine=true)}
+                item{OutlinedTextField(division,{division=it},Modifier.fillMaxWidth(),label={Text("Division")},singleLine=true)}
+                item{OutlinedTextField(schoolSearch,{schoolSearch=it},Modifier.fillMaxWidth(),label={Text("Search Schools by SID or Name")},singleLine=true)}
+                item{OutlinedButton(onClick={scope.launch{runCatching{SupabaseApi.searchSchools(token,schoolSearch,project,lot,region,division)}.onSuccess{schools=it;pickedSchools=emptySet()}.onFailure{setNotice(it.message.orEmpty())}}},Modifier.fillMaxWidth()){Text("Search School Catalog")}}
+                item{Row(verticalAlignment=Alignment.CenterVertically){Text("Schools (${schools.size})",fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));TextButton(onClick={pickedSchools=if(pickedSchools.size==schools.size)emptySet() else schools.map{it.id}.toSet()}){Text("Select All / Unselect All")}}}
+                items(schools){s->Row(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(12.dp)).clickable{pickedSchools=if(s.id in pickedSchools)pickedSchools-s.id else pickedSchools+s.id}.padding(8.dp),verticalAlignment=Alignment.CenterVertically){
+                    Checkbox(s.id in pickedSchools,{v->pickedSchools=if(v)pickedSchools+s.id else pickedSchools-s.id})
+                    Column{Text("${s.sid} - ${s.name}",fontWeight=FontWeight.Bold,fontSize=12.sp);Text("${s.project} - ${s.lot} • ${s.region} • ${s.division}",fontSize=10.sp,color=Muted)}
+                }}
+                item{Heading("Assign To Personnel")}
+                item{TextButton(onClick={pickedPeople=if(pickedPeople.size==people.count{it.active&&it.role!="admin"})emptySet() else people.filter{it.active&&it.role!="admin"}.map{it.id}.toSet()}){Text("Select All / Unselect All")}}
+                items(people.filter{it.active&&it.role!="admin"}){person->Row(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(12.dp)).padding(8.dp),verticalAlignment=Alignment.CenterVertically){
+                    Checkbox(person.id in pickedPeople,{v->pickedPeople=if(v)pickedPeople+person.id else pickedPeople-person.id})
+                    Column{Text(person.displayName,fontWeight=FontWeight.Bold);Text("@${person.username} • ${person.role}",fontSize=10.sp,color=Muted)}
+                }}
+                item{Button(onClick={scope.launch{runCatching{SupabaseApi.adminAction(token,JSONObject().put("action","assign_schools").put("profile_ids",JSONArray(pickedPeople)).put("school_catalog_ids",JSONArray(pickedSchools)))}.onSuccess{setNotice("Assignments saved.");pickedPeople=emptySet();pickedSchools=emptySet()}.onFailure{setNotice(it.message.orEmpty())}}},enabled=pickedSchools.isNotEmpty()&&pickedPeople.isNotEmpty(),Modifier.fillMaxWidth()){Text("Assign Selected Schools")}}
+                if(notice.isNotBlank())item{Text(notice,color=Navy,fontSize=12.sp)}
+            }
+            else -> LazyColumn(Modifier.weight(1f).padding(16.dp)){item{Heading("School Files")};item{Text("File browsing and full-screen previews will populate when Drive sync is connected.",color=Muted)}}
+        }
+        NavigationBar(containerColor=Color.White){tabs.forEach{t->NavigationBarItem(tab==t,{setTab(t)},icon={Icon(when(t){"Overview"->Icons.Default.Dashboard;"Assign Projects"->Icons.Default.Assignment;"Accounts"->Icons.Default.People;else->Icons.Default.Folder},t)},label={Text(t,fontSize=9.sp)})}}
+    }
+}
+
+@Composable
+private fun PersonnelPanel(
+    p:DocProfile,assignments:List<SchoolAssignment>,online:Boolean,pending:Int,tab:String,setTab:(String)->Unit,
+    selected:SchoolAssignment?,select:(SchoolAssignment)->Unit,onSignOut:()->Unit,
+    onCamera:(((Bitmap)->Unit)->Unit),onGallery:(((Uri)->Unit)->Unit),onScanner:(((Uri)->Unit)->Unit),
+    savePhoto:(Bitmap,SchoolAssignment,String)->String,saveImage:(Uri,SchoolAssignment,String)->String,savePdf:(Uri,SchoolAssignment,String)->String,
+    isDone:(SchoolAssignment,String)->Boolean,onSaved:(SchoolAssignment,String)->Unit
+) {
+    var search by remember{mutableStateOf("")};var filter by remember{mutableStateOf("All Schools")};var message by remember{mutableStateOf("")}
+    val canPhoto=p.role=="coverage"||p.role=="field";val canScan=p.role=="scanner"||p.role=="field"
+    val schools=assignments.filter{(canPhoto&&it.type=="coverage")||(canScan&&it.type=="scanner")}.distinctBy{it.schoolCatalogId}
+    val shown=schools.filter{s->(search.isBlank()||listOf(s.project,s.lot,s.schoolId,s.schoolName,s.region,s.division).any{it.contains(search,true)})&&when(filter){"Incomplete"->!isDone(s,"PACKAGE / ITEM")&& !isDone(s,"DR");"Submitted"->isDone(s,"PACKAGE / ITEM")||isDone(s,"DR");else->true}}
+    val tasks=buildList{if(canPhoto)addAll(listOf("PACKAGE / ITEM","RECEIVING PERSONNEL","DELIVERY SIGNAGE"));if(canScan)addAll(listOf("DR","IAR","ITR","CCD","SN","ID","MEMO","AUTHO"))}
+    Column(Modifier.fillMaxSize().background(Canvas)) {
+        Column(Modifier.fillMaxWidth().background(DeepNavy,RoundedCornerShape(bottomStart=24.dp,bottomEnd=24.dp)).padding(17.dp)){
+            Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("FIELD OPERATIONS",color=Color(0xFFB9CBE5),fontSize=10.sp,fontWeight=FontWeight.Bold);Text("Welcome, ${p.displayName}",color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold);Text("Tasks Summary, View Assigned Schools, Capture and Upload Assigned Tasks",color=Color(0xFFD7E2F2),fontSize=10.sp)};IconButton(onClick=onSignOut){Icon(Icons.Default.Logout,"Sign Out",tint=Color.White)}}
+            Row(verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(8.dp).background(if(online)Green else Red,RoundedCornerShape(50.dp)));Spacer(Modifier.width(6.dp));Text(if(online)"Online" else "Offline",color=Color.White,fontSize=11.sp);Spacer(Modifier.weight(1f));Text("$pending File(s) Waiting",color=Color.White,fontSize=11.sp)}
+        }
+        if(tab=="Work"&&selected!=null){
+            Column(Modifier.weight(1f)){
+                Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically){IconButton(onClick={setTab("Assigned Schools")}){Icon(Icons.Default.ArrowBack,"Back")};Column{Text(selected.schoolId,color=Muted,fontSize=10.sp);Text(selected.schoolName,fontWeight=FontWeight.Bold,color=Ink);Text("${selected.project} - ${selected.lot} • ${selected.division}",fontSize=10.sp,color=Muted)}}
+                val completed=tasks.count{isDone(selected,it)}
+                Row(Modifier.fillMaxWidth().padding(horizontal=14.dp).background(Color.White,RoundedCornerShape(12.dp)).padding(12.dp),verticalAlignment=Alignment.CenterVertically){Text("Evidence Checklist",fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));Text("$completed of ${tasks.size} Completed",color=Navy,fontWeight=FontWeight.Bold,fontSize=11.sp)}
+                LazyColumn(Modifier.weight(1f).padding(12.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
+                    items(tasks){task->
+                        val photo=task.startsWith("PACKAGE")||task=="RECEIVING PERSONNEL"||task=="DELIVERY SIGNAGE"
+                        val complete=isDone(selected,task)
+                        Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(14.dp)).padding(12.dp)){
+                            Row(verticalAlignment=Alignment.CenterVertically){Text(task,fontWeight=FontWeight.Black,color=Ink,modifier=Modifier.weight(1f));Icon(Icons.Default.Info,"Instructions",tint=Muted)}
+                            Text(if(photo)"Photo Evidence" else "Multi-page Scanned PDF",fontSize=10.sp,color=Muted)
+                            Text(if(complete)"Status: Submitted Locally" else "Status: Incomplete",color=if(complete)Green else Red,fontWeight=FontWeight.Bold,fontSize=11.sp)
+                            Text("File Name: ${if(complete)"Saved to phone upload queue" else "—"}",fontSize=10.sp,color=Muted)
+                            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                                OutlinedButton(onClick={message="Remove from local queue is being connected to the sync manager."},enabled=complete,modifier=Modifier.weight(1f)){Text("Remove",fontSize=10.sp)}
+                                OutlinedButton(onClick={onGalleryForTask(onGallery,selected,task,saveImage,isDone,onSaved){message=it}},modifier=Modifier.weight(1f)){Text("Gallery",fontSize=10.sp)}
+                                Button(onClick={
+                                    if(photo) onCamera{b->runCatching{savePhoto(b,selected,task)}.onSuccess{onSaved(selected,task);message="Saved locally: $it"}.onFailure{message=it.message.orEmpty()}}
+                                    else onScanner{u->runCatching{savePdf(u,selected,task)}.onSuccess{onSaved(selected,task);message="Saved locally: $it"}.onFailure{message=it.message.orEmpty()}}
+                                },modifier=Modifier.weight(1f)){Text(if(complete)"Retake" else "Capture",fontSize=10.sp)}
+                            }
+                        }
+                    }
+                    if(message.isNotBlank())item{Text(message,color=Navy,fontSize=11.sp)}
+                }
+            }
+        } else when(tab){
+            "Overview"->LazyColumn(Modifier.weight(1f).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                item{Heading("Field Operations")}
+                item{Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){Metric("Assigned Schools",schools.size.toString(),Modifier.weight(1f));Metric("Pending Uploads",pending.toString(),Modifier.weight(1f))}}
+                item{Heading("Google Drive Sync")}
+                item{Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(14.dp)).padding(14.dp)){Text("Drive account: Disconnected",color=Red,fontWeight=FontWeight.Bold);Text("Connect the Google account to sync pending files to the shared ProjectDocV2 folder.",fontSize=11.sp,color=Muted);OutlinedButton(onClick={message="Google Drive OAuth client ID and consent configuration are still required."}){Text("Connect Google Drive")}}}
+                item{Heading("Offline Upload Queue")};item{Text("$pending File(s) Waiting on This Phone",color=Muted,fontSize=12.sp)}
+                if(message.isNotBlank())item{Text(message,color=Navy,fontSize=11.sp)}
+            }
+            else->LazyColumn(Modifier.weight(1f).padding(14.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
+                item{OutlinedTextField(search,{search=it},Modifier.fillMaxWidth(),label={Text("Search Assigned Schools")},singleLine=true)}
+                item{Row(horizontalArrangement=Arrangement.spacedBy(5.dp)){listOf("All Schools","Incomplete","Submitted").forEach{v->FilterChip(filter==v,{filter=v},{Text(v,fontSize=10.sp)})}}}
+                items(shown){s->Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(14.dp)).padding(13.dp)){
+                    Text("${s.schoolId} - ${s.schoolName}",fontWeight=FontWeight.Bold,color=Ink,fontSize=13.sp);Text("${s.project} - ${s.lot}",color=Muted,fontSize=10.sp);Text("Region: ${s.region} • Division: ${s.division}",color=Muted,fontSize=10.sp)
+                    Spacer(Modifier.height(7.dp));Button(onClick={select(s)},Modifier.fillMaxWidth()){Text("Start Work")}
+                }}
+                if(shown.isEmpty())item{Text("No assigned schools match this search.",color=Muted)}
             }
         }
+        NavigationBar(containerColor=Color.White){listOf("Overview","Assigned Schools","Work").forEach{v->NavigationBarItem(tab==v,{if(v!="Work"||selected!=null)setTab(v)},icon={Icon(when(v){"Overview"->Icons.Default.Dashboard;"Assigned Schools"->Icons.Default.School;else->Icons.Default.Work},v)},label={Text(v,fontSize=9.sp)})}}
+    }
+}
+
+private fun onGalleryForTask(
+    launch:(((Uri)->Unit)->Unit),school:SchoolAssignment,task:String,save:(Uri,SchoolAssignment,String)->String,
+    done:(SchoolAssignment,String)->Boolean,saved:(SchoolAssignment,String)->Unit,notice:(String)->Unit
+):()->Unit = {
+    launch { uri -> runCatching{save(uri,school,task)}.onSuccess{saved(school,task);notice("Saved locally: $it")}.onFailure{notice(it.message.orEmpty())} }
+}
+
+@Composable private fun Metric(label:String,value:String,modifier:Modifier=Modifier){
+    Column(modifier.background(Color.White,RoundedCornerShape(15.dp)).padding(13.dp)){Text(value,color=DeepNavy,fontWeight=FontWeight.Black,fontSize=23.sp);Text(label,color=Muted,fontSize=10.sp)}
+}
+@Composable private fun Heading(text:String){Text(text,color=Ink,fontWeight=FontWeight.Bold,fontSize=16.sp)}
+@Composable private fun PersonRow(p:DocProfile,onToggle:(()->Unit)?=null,onRemove:(()->Unit)?=null){
+    Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(13.dp)).padding(11.dp)){
+        Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(p.displayName,fontWeight=FontWeight.Bold,color=Ink,fontSize=12.sp);Text("@${p.username}",color=Muted,fontSize=10.sp)};Text(p.role.uppercase(),color=Navy,fontWeight=FontWeight.Bold,fontSize=10.sp)}
+        Row(verticalAlignment=Alignment.CenterVertically){Text(if(p.active)"Active" else "Inactive",color=if(p.active)Green else Red,fontSize=10.sp,modifier=Modifier.weight(1f));if(onToggle!=null)TextButton(onClick=onToggle){Text(if(p.active)"Disable" else "Enable")};if(onRemove!=null)TextButton(onClick=onRemove){Text("Remove",color=Red)}}
     }
 }
