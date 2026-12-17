@@ -621,10 +621,10 @@ class MainActivity : ComponentActivity() {
         queueBySchool.values.forEach(queueJson::put)
 
         val catalogJson = JSONObject()
-            .put("projects", JSONArray(webCatalog["project_name"] ?: emptyList()))
-            .put("lots", JSONArray(webCatalog["lot_name"] ?: emptyList()))
-            .put("regions", JSONArray(webCatalog["region"] ?: emptyList()))
-            .put("divisions", JSONArray(webCatalog["division"] ?: emptyList()))
+            .put("projects", JSONArray(webCatalog["project_name"] ?: emptyList<String>()))
+            .put("lots", JSONArray(webCatalog["lot_name"] ?: emptyList<String>()))
+            .put("regions", JSONArray(webCatalog["region"] ?: emptyList<String>()))
+            .put("divisions", JSONArray(webCatalog["division"] ?: emptyList<String>()))
 
         val profileJson = if (currentProfile == null) JSONObject.NULL else JSONObject()
             .put("id", currentProfile.id).put("username", currentProfile.username)
