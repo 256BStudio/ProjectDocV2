@@ -155,7 +155,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        WorkManager.getInstance(this).getWorkInfosForUniqueWorkLiveData("projectdoc-drive-sync").observe(this) { resumeCounter++ }
+        WorkManager.getInstance(this).getWorkInfosForUniqueWorkLiveData("projectdoc-drive-sync").observe(this) { workInfos ->
+            resumeCounter++
+            val finished = workInfos.any {
+                it.state == androidx.work.WorkInfo.State.SUCCEEDED ||
+                    it.state == androidx.work.WorkInfo.State.FAILED ||
+                    it.state == androidx.work.WorkInfo.State.CANCELLED
+            }
+            if (finished && webReady && webProfile != null) {
+                lifecycleScope.launch { refreshWebData() }
+            }
+        }
         window.statusBarColor = android.graphics.Color.rgb(241,244,249)
         window.navigationBarColor = android.graphics.Color.rgb(241,244,249)
         window.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
