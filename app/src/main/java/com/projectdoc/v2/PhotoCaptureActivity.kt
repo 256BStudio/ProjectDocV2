@@ -84,7 +84,7 @@ private fun PhotoCaptureScreen(activity: PhotoCaptureActivity) {
     var permitted by remember { mutableStateOf(ContextCompat.checkSelfPermission(activity, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     var captured by remember { mutableStateOf<File?>(null) }
     var error by remember { mutableStateOf("") }
-    val previewView = remember { PreviewView(activity).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
+    val previewView = remember { PreviewView(activity).apply { scaleType = PreviewView.ScaleType.FIT_CENTER } }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         permitted = granted
         if (!granted) error = "Camera permission is required to capture evidence."
