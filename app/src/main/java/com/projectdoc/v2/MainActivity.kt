@@ -328,6 +328,579 @@ class MainActivity : ComponentActivity() {
         scheduleDriveSync()
         return name
     }
+
+    private fun mountProjectDocWebView() {
+        val view = WebView(this)
+        projectDocWebView = view
+        view.setBackgroundColor(android.graphics.Color.rgb(244,246,248))
+        view.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = true
+            allowContentAccess = true
+            builtInZoomControls = false
+            displayZoomControls = false
+            setSupportZoom(false)
+            textZoom = 100
+            loadWithOverviewMode = false
+            useWideViewPort = false
+        }
+        view.webChromeClient = WebChromeClient()
+        view.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String?) {
+                super.onPageFinished(view, url)
+                webReady = true
+                pushWebSnapshot(persist = false)
+                if (webProfile != null) lifecycleScope.launch { refreshWebData() }
+            }
+        }
+        view.addJavascriptInterface(ProjectDocJsBridge(), "ProjectDocNative")
+        setContentView(view)
+        view.loadUrl("file:///android_asset/projectdoc/index.html")
+    }
+
+    private fun restoreCachedWebSnapshot() {
+        val cached = prefs.getString("web_snapshot_cache", "").orEmpty()
+        if (cached.isNotBlank()) {
+            runCatching {
+                val json = JSONObject(cached)
+                webPeople = parsePeople(json.optJSONArray("accounts") ?: JSONArray())
+                webAdminFiles = parseAdminFiles(json.optJSONArray("files") ?: JSONArray())
+                webAdminAssignments = parseAdminAssignments(json.optJSONArray("activeAssignments") ?: JSONArray())
+                webMetrics = json.optJSONObject("metrics") ?: JSONObject()
+            }
+        }
+    }
+
+    private fun readCachedAssignments(): List<SchoolAssignment> {
+        val rows = JSONArray(prefs.getString("cached_assignments", "[]"))
+        return buildList {
+            for (i in 0 until rows.length()) {
+                val o = rows.optJSONObject(i) ?: continue
+                add(SchoolAssignment(
+                    o.optString("id"), o.optLong("schoolCatalogId"), o.optString("project"),
+                    o.optString("lot"), o.optString("region"), o.optString("division"),
+                    o.optString("schoolId"), o.optString("schoolName"), o.optString("type")
+                ))
+            }
+        }
+    }
+
+    private fun networkAvailable(): Boolean {
+        return runCatching {
+            val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val network = manager.activeNetwork ?: return false
+            val capabilities = manager.getNetworkCapabilities(network) ?: return false
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        }.getOrDefault(false)
+    }
+
+    private suspend fun refreshWebData() {
+        val profile = webProfile ?: run { pushWebSnapshot(persist = false); return }
+        if (!networkAvailable()) {
+            webAssignments = readCachedAssignments()
+            pushWebSnapshot(persist = false)
+            return
+        }
+        try {
+            if (webRefreshToken.isNotBlank()) {
+                runCatching { SupabaseApi.refreshSession(webRefreshToken) }.onSuccess { session ->
+                    webToken = session.optString("access_token", webToken)
+                    webRefreshToken = session.optString("refresh_token", webRefreshToken)
+                    prefs.edit().putString("access_token", webToken)
+                        .putString("refresh_token", webRefreshToken).apply()
+                }
+            }
+            webAssignments = SupabaseApi.assignments(webToken, profile.id)
+            val cached = JSONArray()
+            webAssignments.forEach { s ->
+                cached.put(JSONObject().put("id", s.id).put("schoolCatalogId", s.schoolCatalogId)
+                    .put("project", s.project).put("lot", s.lot).put("region", s.region)
+                    .put("division", s.division).put("schoolId", s.schoolId)
+                    .put("schoolName", s.schoolName).put("type", s.type))
+            }
+            prefs.edit().putString("cached_assignments", cached.toString()).apply()
+
+            if (profile.role.equals("admin", true)) {
+                webPeople = SupabaseApi.personnel(webToken)
+                webAdminFiles = SupabaseApi.adminFiles(webToken)
+                webAdminAssignments = SupabaseApi.adminAssignments(webToken)
+                webMetrics = SupabaseApi.adminOverview(webToken)
+            } else {
+                val remoteRows = SupabaseApi.submissions(webToken, profile.id)
+                val remoteIds = remoteRows.map { it.id }.toSet()
+                val remoteDone = JSONArray()
+                synchronized(ProjectDocQueueLock.lock) {
+                    val oldCompleted = JSONArray(prefs.getString("completed_files", "[]"))
+                    for (i in 0 until oldCompleted.length()) {
+                        val old = oldCompleted.optJSONObject(i) ?: continue
+                        val submissionId = old.optString("submission_id")
+                        if (submissionId.isBlank() || submissionId !in remoteIds) remoteDone.put(old)
+                    }
+                    remoteRows.filter { it.deletedAt.isBlank() && it.driveFileId.isNotBlank() }.forEach { row ->
+                        remoteDone.put(JSONObject().put("submission_id", row.id).put("assignment_id", row.assignmentId)
+                            .put("school_catalog_id", row.schoolCatalogId).put("task", row.task)
+                            .put("file_name", row.fileName).put("mime_type", row.mimeType)
+                            .put("local_uri", row.localUri).put("drive_file_id", row.driveFileId)
+                            .put("drive_web_url", row.driveUrl).put("drive_folder_id", row.folderId)
+                            .put("drive_folder_path", row.folderPath))
+                    }
+                    prefs.edit().putString("completed_files", remoteDone.toString()).commit()
+                }
+            }
+            pushWebSnapshot(persist = true)
+        } catch (error: Exception) {
+            webAssignments = readCachedAssignments()
+            pushWebSnapshot(persist = false)
+            webMessage("Using saved offline data. " + (error.message ?: "Server unavailable."))
+        }
+    }
+
+    private fun webMessage(message: String) {
+        val quoted = JSONObject.quote(message)
+        runOnUiThread {
+            if (webReady && ::projectDocWebView.isInitialized) {
+                projectDocWebView.evaluateJavascript("window.ProjectDoc && window.ProjectDoc.onNotice($quoted)", null)
+            }
+        }
+    }
+
+    private fun pushWebSnapshot(persist: Boolean) {
+        val snapshot = buildWebSnapshot()
+        if (persist) prefs.edit().putString("web_snapshot_cache", snapshot.toString()).apply()
+        val quoted = JSONObject.quote(snapshot.toString())
+        runOnUiThread {
+            if (webReady && ::projectDocWebView.isInitialized) {
+                projectDocWebView.evaluateJavascript("window.ProjectDoc && window.ProjectDoc.onSnapshot($quoted)", null)
+            }
+        }
+    }
+
+    private fun buildWebSnapshot(): JSONObject {
+        val currentProfile = webProfile
+        val isAdmin = currentProfile?.role.equals("admin", true)
+        val pendingRows = JSONArray(prefs.getString("pending_files", "[]"))
+        val completedRows = JSONArray(prefs.getString("completed_files", "[]"))
+        val allLocalRows = JSONArray()
+        for (i in 0 until pendingRows.length()) pendingRows.optJSONObject(i)?.let { allLocalRows.put(it) }
+        for (i in 0 until completedRows.length()) completedRows.optJSONObject(i)?.let { allLocalRows.put(it) }
+
+        val schoolGroups = linkedMapOf<String, MutableList<SchoolAssignment>>()
+        if (!isAdmin) {
+            webAssignments.forEach { assignment ->
+                schoolGroups.getOrPut(assignment.schoolCatalogId.toString()) { mutableListOf() }.add(assignment)
+            }
+        } else {
+            webAdminAssignments.forEach { assignment ->
+                val key = "${assignment.project}|${assignment.lot}|${assignment.schoolId}|${assignment.schoolName}"
+                val type = assignment.type
+                schoolGroups.getOrPut(key) { mutableListOf() }.add(
+                    SchoolAssignment(assignment.id, 0L, assignment.project, assignment.lot, assignment.region,
+                        assignment.division, assignment.schoolId, assignment.schoolName, type)
+                )
+            }
+        }
+
+        fun localFilesFor(catalogId: Long, schoolId: String, project: String, lot: String, task: String): List<JSONObject> {
+            val result = mutableListOf<JSONObject>()
+            for (i in 0 until allLocalRows.length()) {
+                val row = allLocalRows.optJSONObject(i) ?: continue
+                val sameSchool = if (isAdmin) row.optString("school_id") == schoolId &&
+                    row.optString("project") == project && row.optString("lot") == lot
+                else row.optLong("school_catalog_id") == catalogId
+                if (sameSchool && row.optString("task") == task) result += row
+            }
+            return result
+        }
+
+        fun fileRowsForAdmin(schoolId: String, project: String, lot: String, task: String): List<AdminFile> {
+            return webAdminFiles.filter { it.schoolId == schoolId && it.project == project &&
+                it.lot == lot && (it.category.equals(task, true) ||
+                (task == "Others" && it.category.startsWith("Others", true))) }
+        }
+
+        fun taskObject(catalogId: Long, schoolId: String, project: String, lot: String,
+                       task: String, label: String = ""): JSONObject {
+            val local = localFilesFor(catalogId, schoolId, project, lot, task)
+            val remote = if (isAdmin) fileRowsForAdmin(schoolId, project, lot, task) else emptyList()
+            val names = mutableListOf<String>()
+            local.forEach { it.optString("file_name").takeIf(String::isNotBlank)?.let(names::add) }
+            remote.forEach { it.fileName.takeIf(String::isNotBlank)?.let(names::add) }
+            val result = JSONObject().put("status", if (names.isNotEmpty()) "Submitted" else "Incomplete")
+                .put("file", names.distinct().joinToString(", ")).put("size", "")
+            if (label.isNotBlank()) result.put("label", label)
+            return result
+        }
+
+        val schoolsJson = JSONArray()
+        schoolGroups.values.forEach { group ->
+            val first = group.first()
+            val catalogId = first.schoolCatalogId
+            val schoolId = first.schoolId
+            val project = first.project
+            val lot = first.lot
+            val photoTasks = JSONObject()
+            listOf("Package/Item", "Receiving Personnel", "Delivery Signage").forEach { task ->
+                photoTasks.put(task, taskObject(catalogId, schoolId, project, lot, task))
+            }
+            val scanTasks = JSONObject()
+            val scannerDefs = listOf(
+                "DR" to ("Delivery Receipt (DR)" to "Delivery Receipt (DR)"),
+                "IAR" to ("Inspection and Acceptance Report (IAR)" to "Inspection and Acceptance Report (IAR)"),
+                "ITR" to ("Inventory Transfer Report (ITR)" to "Inventory Transfer Report (ITR)"),
+                "CCD" to ("Certificate of Complete Delivery (CCD)" to "Certificate of Complete Delivery (CCD)")
+            )
+            scannerDefs.forEach { (key, pair) ->
+                scanTasks.put(key, taskObject(catalogId, schoolId, project, lot, pair.first, pair.second))
+            }
+            val others = JSONArray()
+            val otherRows = localFilesFor(catalogId, schoolId, project, lot, "Others")
+            otherRows.forEach { row ->
+                val fileName = row.optString("file_name")
+                val tag = fileName.substringBefore(' ').ifBlank { "Other" }
+                others.put(JSONObject().put("tag", tag).put("file", fileName).put("pages", 1).put("size", ""))
+            }
+            if (isAdmin) {
+                fileRowsForAdmin(schoolId, project, lot, "Others").forEach { file ->
+                    others.put(JSONObject().put("tag", file.fileName.substringBefore(' ')).put("file", file.fileName).put("pages", 1).put("size", ""))
+                }
+            }
+            val types = group.map { it.type.lowercase() }.toSet()
+            schoolsJson.put(JSONObject().put("id", schoolId).put("catalogId", catalogId)
+                .put("name", first.schoolName).put("project", project).put("lot", lot)
+                .put("region", first.region).put("division", first.division)
+                .put("photoTasks", photoTasks).put("scanTasks", scanTasks).put("othersFiles", others)
+                .put("assignmentTypes", JSONArray(types)))
+        }
+
+        val accountsJson = JSONArray()
+        val assignmentsJson = JSONArray()
+        if (isAdmin) {
+            webPeople.filter { !it.role.equals("admin", true) }.forEach { person ->
+                val projects = webAdminAssignments.filter { it.profileId == person.id }
+                    .map { "${it.project} ${it.lot}" }.distinct()
+                accountsJson.put(JSONObject().put("id", person.id).put("name", person.displayName)
+                    .put("username", person.username).put("role", person.role).put("access", when (person.role.lowercase()) {
+                        "coverage" -> "Coverage"; "scanner" -> "Scanner"; "field" -> "Field"; else -> person.role
+                    }).put("active", person.active).put("assignedProjects", JSONArray(projects)))
+            }
+            webAdminAssignments.forEach { assignment ->
+                assignmentsJson.put(JSONObject().put("id", assignment.id).put("profileId", assignment.profileId)
+                    .put("displayName", assignment.displayName).put("username", assignment.username)
+                    .put("role", assignment.role).put("type", assignment.type).put("project", assignment.project)
+                    .put("lot", assignment.lot).put("region", assignment.region).put("division", assignment.division)
+                    .put("schoolId", assignment.schoolId).put("schoolName", assignment.schoolName))
+            }
+        }
+
+        val filesJson = JSONArray()
+        if (isAdmin) {
+            webAdminFiles.forEach { file ->
+                filesJson.put(JSONObject().put("id", file.id).put("category", file.category)
+                    .put("fileName", file.fileName).put("mimeType", file.mimeType).put("driveUrl", file.driveUrl)
+                    .put("reviewStatus", file.reviewStatus).put("submittedAt", file.submittedAt)
+                    .put("project", file.project).put("lot", file.lot).put("schoolId", file.schoolId)
+                    .put("schoolName", file.schoolName).put("region", file.region).put("division", file.division)
+                    .put("uploader", file.uploader))
+            }
+        }
+
+        val queueBySchool = linkedMapOf<String, JSONObject>()
+        for (i in 0 until pendingRows.length()) {
+            val row = pendingRows.optJSONObject(i) ?: continue
+            val key = row.optLong("school_catalog_id").toString()
+            val entry = queueBySchool.getOrPut(key) {
+                JSONObject().put("schoolId", row.optString("school_id")).put("name", row.optString("school_name"))
+                    .put("project", row.optString("project")).put("lot", row.optString("lot"))
+                    .put("files", 0)
+            }
+            entry.put("files", entry.optInt("files") + 1)
+        }
+        val queueJson = JSONArray()
+        queueBySchool.values.forEach(queueJson::put)
+
+        val catalogJson = JSONObject()
+            .put("projects", JSONArray(webCatalog["project_name"] ?: emptyList()))
+            .put("lots", JSONArray(webCatalog["lot_name"] ?: emptyList()))
+            .put("regions", JSONArray(webCatalog["region"] ?: emptyList()))
+            .put("divisions", JSONArray(webCatalog["division"] ?: emptyList()))
+
+        val profileJson = if (currentProfile == null) JSONObject.NULL else JSONObject()
+            .put("id", currentProfile.id).put("username", currentProfile.username)
+            .put("displayName", currentProfile.displayName).put("role", currentProfile.role.lowercase())
+            .put("active", currentProfile.active)
+
+        return JSONObject().put("profile", profileJson).put("isOnline", networkAvailable())
+            .put("driveConnected", prefs.getString("drive_account", "").orEmpty().isNotBlank())
+            .put("accounts", accountsJson).put("schools", schoolsJson).put("files", filesJson)
+            .put("offlineQueue", queueJson).put("activeAssignments", assignmentsJson)
+            .put("metrics", webMetrics).put("catalog", catalogJson).put("pendingCount", pendingRows.length())
+    }
+
+    private fun parsePeople(rows: JSONArray): List<DocProfile> = buildList {
+        for (i in 0 until rows.length()) {
+            val o = rows.optJSONObject(i) ?: continue
+            add(DocProfile(o.optString("id"), o.optString("username"), o.optString("name"),
+                o.optString("role"), o.optBoolean("active", true)))
+        }
+    }
+
+    private fun parseAdminFiles(rows: JSONArray): List<AdminFile> = buildList {
+        for (i in 0 until rows.length()) {
+            val o = rows.optJSONObject(i) ?: continue
+            add(AdminFile(o.optString("id"), o.optString("category"), o.optString("fileName"),
+                o.optString("mimeType"), o.optString("driveUrl"), o.optString("reviewStatus"),
+                o.optString("submittedAt"), o.optString("project"), o.optString("lot"),
+                o.optString("schoolId"), o.optString("schoolName"), o.optString("region"),
+                o.optString("division"), o.optString("uploader")))
+        }
+    }
+
+    private fun parseAdminAssignments(rows: JSONArray): List<AdminAssignment> = buildList {
+        for (i in 0 until rows.length()) {
+            val o = rows.optJSONObject(i) ?: continue
+            add(AdminAssignment(o.optString("id"), o.optString("profileId"), o.optString("displayName"),
+                o.optString("username"), o.optString("role"), o.optString("type"), o.optString("project"),
+                o.optString("lot"), o.optString("region"), o.optString("division"),
+                o.optString("schoolId"), o.optString("schoolName")))
+        }
+    }
+
+    private inner class ProjectDocJsBridge {
+        @JavascriptInterface fun getInitialState(): String {
+            val raw = prefs.getString("web_snapshot_cache", "").orEmpty()
+            if (raw.isNotBlank()) {
+                return runCatching {
+                    JSONObject(raw).put("isOnline", networkAvailable())
+                        .put("driveConnected", prefs.getString("drive_account", "").orEmpty().isNotBlank()).toString()
+                }.getOrElse { buildWebSnapshot().toString() }
+            }
+            return buildWebSnapshot().toString()
+        }
+
+        @JavascriptInterface fun login(username: String, password: String) {
+            lifecycleScope.launch {
+                try {
+                    val result = SupabaseApi.login(username, password)
+                    webProfile = result.profile
+                    webToken = result.accessToken
+                    webRefreshToken = result.refreshToken
+                    prefs.edit().putString("profile", SupabaseApi.profileJson(result.profile))
+                        .putString("access_token", result.accessToken).putString("refresh_token", result.refreshToken)
+                        .apply()
+                    refreshWebData()
+                    webMessage("Signed in as ${result.profile.displayName}.")
+                } catch (error: Exception) {
+                    val quoted = JSONObject.quote(error.message ?: "Sign in failed.")
+                    runOnUiThread {
+                        if (webReady) projectDocWebView.evaluateJavascript("window.ProjectDoc && window.ProjectDoc.onLoginError($quoted)", null)
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface fun signOut() {
+            webProfile = null
+            webToken = ""
+            webRefreshToken = ""
+            webAssignments = emptyList()
+            webPeople = emptyList()
+            webAdminFiles = emptyList()
+            webAdminAssignments = emptyList()
+            webMetrics = JSONObject()
+            prefs.edit().remove("profile").remove("access_token").remove("refresh_token")
+                .remove("cached_assignments").remove("web_snapshot_cache").apply()
+            pushWebSnapshot(persist = false)
+            webMessage("Signed out.")
+        }
+
+        @JavascriptInterface fun refresh() {
+            lifecycleScope.launch { refreshWebData() }
+        }
+
+        @JavascriptInterface fun loadCatalog(column: String, project: String, lot: String, region: String) {
+            lifecycleScope.launch {
+                runCatching { SupabaseApi.catalogValues(webToken, column, project, lot, region) }
+                    .onSuccess { values ->
+                        webCatalog[column] = values
+                        val raw = JSONObject().put("values", JSONArray(values)).toString()
+                        val qColumn = JSONObject.quote(column)
+                        val qRaw = JSONObject.quote(raw)
+                        runOnUiThread { if (webReady) projectDocWebView.evaluateJavascript("window.ProjectDoc && window.ProjectDoc.onCatalog($qColumn,$qRaw)", null) }
+                    }.onFailure { webMessage(it.message ?: "Unable to load catalog values.") }
+            }
+        }
+
+        @JavascriptInterface fun searchSchools(query: String, project: String, lot: String, region: String, division: String, offset: Int) {
+            lifecycleScope.launch {
+                runCatching { SupabaseApi.searchSchools(webToken, query, project, lot, region, division, offset) }
+                    .onSuccess { rows ->
+                        val json = JSONArray()
+                        rows.forEach { s -> json.put(JSONObject().put("catalogId", s.id).put("sid", s.sid)
+                            .put("name", s.name).put("project", s.project).put("lot", s.lot)
+                            .put("region", s.region).put("division", s.division)) }
+                        val raw = JSONObject.quote(JSONObject().put("schools", json).toString())
+                        runOnUiThread { if (webReady) projectDocWebView.evaluateJavascript("window.ProjectDoc && window.ProjectDoc.onSchoolResults($raw)", null) }
+                    }.onFailure { webMessage(it.message ?: "Unable to search schools.") }
+            }
+        }
+
+        @JavascriptInterface fun assign(profileIdsJson: String, schoolIdsJson: String) {
+            lifecycleScope.launch {
+                runCatching {
+                    SupabaseApi.adminAction(webToken, JSONObject().put("action", "assign_schools")
+                        .put("profile_ids", JSONArray(profileIdsJson)).put("school_catalog_ids", JSONArray(schoolIdsJson)))
+                }.onSuccess { refreshWebData(); webMessage("School assignments saved.") }
+                    .onFailure { webMessage(it.message ?: "Assignment failed.") }
+            }
+        }
+
+        @JavascriptInterface fun createAccount(name: String, username: String, password: String, role: String) {
+            lifecycleScope.launch {
+                runCatching {
+                    SupabaseApi.adminAction(webToken, JSONObject().put("action", "create_personnel")
+                        .put("full_name", name).put("username", username).put("password", password).put("role", role))
+                }.onSuccess { refreshWebData(); webMessage("Personnel account created: $username") }
+                    .onFailure { webMessage(it.message ?: "Account creation failed.") }
+            }
+        }
+
+        @JavascriptInterface fun setAccountActive(id: String, active: Boolean) {
+            lifecycleScope.launch {
+                runCatching { SupabaseApi.adminAction(webToken, JSONObject().put("action", "set_active")
+                    .put("profile_id", id).put("is_active", active)) }
+                    .onSuccess { refreshWebData(); webMessage(if (active) "Account enabled." else "Account disabled.") }
+                    .onFailure { webMessage(it.message ?: "Unable to change account status.") }
+            }
+        }
+
+        @JavascriptInterface fun removeAccount(id: String) {
+            lifecycleScope.launch {
+                runCatching { SupabaseApi.adminAction(webToken, JSONObject().put("action", "remove_account").put("profile_id", id)) }
+                    .onSuccess { refreshWebData(); webMessage("Account disabled. Submission history preserved.") }
+                    .onFailure { webMessage(it.message ?: "Unable to remove account.") }
+            }
+        }
+
+        @JavascriptInterface fun updateAccount(id: String, username: String, password: String) {
+            lifecycleScope.launch {
+                runCatching { SupabaseApi.adminAction(webToken, JSONObject().put("action", "update_credentials")
+                    .put("profile_id", id).put("username", username).put("password", password)) }
+                    .onSuccess { refreshWebData(); webMessage("Account credentials updated.") }
+                    .onFailure { webMessage(it.message ?: "Unable to update credentials.") }
+            }
+        }
+
+        @JavascriptInterface fun clearAssignments(id: String) {
+            lifecycleScope.launch {
+                runCatching { SupabaseApi.adminAction(webToken, JSONObject().put("action", "remove_assignments").put("profile_id", id)) }
+                    .onSuccess { refreshWebData(); webMessage("Account assignments removed. Submitted files preserved.") }
+                    .onFailure { webMessage(it.message ?: "Unable to clear assignments.") }
+            }
+        }
+
+        @JavascriptInterface fun removeAssignment(id: String) {
+            lifecycleScope.launch {
+                runCatching { SupabaseApi.adminAction(webToken, JSONObject().put("action", "remove_assignments").put("assignment_id", id)) }
+                    .onSuccess { refreshWebData(); webMessage("School assignment removed. Submitted files preserved.") }
+                    .onFailure { webMessage(it.message ?: "Unable to remove assignment.") }
+            }
+        }
+
+        @JavascriptInterface fun reviewFile(id: String, status: String) {
+            lifecycleScope.launch {
+                runCatching { SupabaseApi.reviewFile(webToken, id, status) }
+                    .onSuccess { refreshWebData(); webMessage("File review updated.") }
+                    .onFailure { webMessage(it.message ?: "Unable to update file review.") }
+            }
+        }
+
+        @JavascriptInterface fun connectDrive() { runOnUiThread { connectDrive() } }
+
+        @JavascriptInterface fun syncNow() {
+            if (!networkAvailable()) { webMessage("Offline: files remain safely stored on this phone."); return }
+            scheduleDriveSync()
+            webMessage("Drive sync queued.")
+        }
+
+        @JavascriptInterface fun openFile(url: String) {
+            if (url.isBlank()) return
+            runOnUiThread {
+                runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                    .onFailure { webMessage("Unable to open this file.") }
+            }
+        }
+
+        @JavascriptInterface fun capturePhoto(catalogId: String, task: String) {
+            val schoolId = catalogId.toLongOrNull() ?: return
+            val assignment = webAssignments.firstOrNull { it.schoolCatalogId == schoolId && it.type.equals("coverage", true) }
+            if (assignment == null) { webMessage("No Photo Coverage assignment is available for this school."); return }
+            photoResult = { path ->
+                lifecycleScope.launch {
+                    runCatching { storePhoto(path, assignment, task) }
+                        .onSuccess { refreshWebData(); webMessage("Saved locally: $it") }
+                        .onFailure { webMessage(it.message ?: "Could not save photo.") }
+                }
+            }
+            photoGalleryResult = { uri ->
+                lifecycleScope.launch {
+                    runCatching { storeGallery(uri, assignment, task) }
+                        .onSuccess { refreshWebData(); webMessage("Gallery photo saved locally: $it") }
+                        .onFailure { webMessage(it.message ?: "Could not save selected image.") }
+                }
+            }
+            runOnUiThread { camera.launch(Intent(this@MainActivity, PhotoCaptureActivity::class.java)) }
+        }
+
+        @JavascriptInterface fun captureScanner(catalogId: String, taskKey: String, mode: String, pageLimit: Int,
+                                                  paperSize: String, otherTag: String, customName: String) {
+            val schoolId = catalogId.toLongOrNull() ?: return
+            val assignment = webAssignments.firstOrNull { it.schoolCatalogId == schoolId && it.type.equals("scanner", true) }
+            if (assignment == null) { webMessage("No Scanner assignment is available for this school."); return }
+            val category = when (taskKey.uppercase()) {
+                "DR" -> "Delivery Receipt (DR)"
+                "IAR" -> "Inspection and Acceptance Report (IAR)"
+                "ITR" -> "Inventory Transfer Report (ITR)"
+                "CCD" -> "Certificate of Complete Delivery (CCD)"
+                "OTHERS" -> "Others|${if (otherTag == "Custom") customName.ifBlank { "Custom" } else otherTag}"
+                else -> taskKey
+            }
+            pdfResult = { uri ->
+                lifecycleScope.launch {
+                    runCatching { storePdf(uri, assignment, category, paperSize) }
+                        .onSuccess { refreshWebData(); webMessage("Scanned PDF saved locally: $it") }
+                        .onFailure { webMessage(it.message ?: "Could not save scanned PDF.") }
+                }
+            }
+            runOnUiThread {
+                if (mode.equals("Manual", true)) {
+                    manualScanner.launch(Intent(this@MainActivity, ManualDocumentCaptureActivity::class.java)
+                        .putExtra("page_limit", pageLimit.coerceIn(1, 100)).putExtra("paper_size", paperSize))
+                } else {
+                    val options = GmsDocumentScannerOptions.Builder().setGalleryImportAllowed(true)
+                        .setPageLimit(pageLimit.coerceIn(1, 100))
+                        .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
+                        .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL).build()
+                    GmsDocumentScanning.getClient(options).getStartScanIntent(this@MainActivity)
+                        .addOnSuccessListener { scanner.launch(IntentSenderRequest.Builder(it).build()) }
+                        .addOnFailureListener { error -> webMessage("Scanner could not start: ${error.localizedMessage ?: "Please try again."}") }
+                }
+            }
+        }
+
+        @JavascriptInterface fun removeSubmission(schoolId: String, task: String) {
+            val assignment = webAssignments.firstOrNull {
+                it.schoolId == schoolId && it.type.equals(if (task in listOf("Package/Item", "Receiving Personnel", "Delivery Signage")) "coverage" else "scanner", true)
+            }
+            if (assignment == null) { webMessage("No active assignment found for this task."); return }
+            lifecycleScope.launch {
+                val removed = removePending(assignment, task)
+                refreshWebData()
+                webMessage(if (removed) "Submission removed. Remote deletion has been queued when required." else "No submission found.")
+            }
+        }
+    }
 }
 
 @Composable
