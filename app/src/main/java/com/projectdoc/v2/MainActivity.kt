@@ -415,7 +415,7 @@ private fun ProjectDocApp(
     }
     LaunchedEffect(Unit) {
         if(introVisible) {
-            delay(3800)
+            delay(4300)
             prefs.edit().putBoolean("intro_seen",true).apply()
             introVisible=false
         }
@@ -826,7 +826,14 @@ private fun PersonnelPanel(
                             }
                             val submissionStatus=submissionState(selected,task)
                             val fileName=submissionFileName(selected,task)
-                            Text("Status: $submissionStatus",color=if(submissionStatus=="Uploaded to Google Drive")Green else if(complete)Navy else Red,fontWeight=FontWeight.Bold,fontSize=11.sp)
+                            Surface(
+                                color=if(submissionStatus=="Uploaded to Google Drive")Color(0xFFE6F4EC) else if(complete)Color(0xFFE6EEFF) else Color(0xFFFDECEA),
+                                shape=RoundedCornerShape(999.dp),
+                                border=androidx.compose.foundation.BorderStroke(1.dp,if(submissionStatus=="Uploaded to Google Drive")Color(0xFFB7E1C7) else if(complete)Color(0xFFC2D6FF) else Color(0xFFF3C1BE))
+                            ) {
+                                Text("Status: $submissionStatus",color=if(submissionStatus=="Uploaded to Google Drive")Green else if(complete)Navy else Red,
+                                    fontWeight=FontWeight.Bold,fontSize=10.sp,modifier=Modifier.padding(horizontal=8.dp,vertical=4.dp))
+                            }
                             Text("File Name: ${fileName.ifBlank{"—"}}",fontSize=10.sp,color=Muted)
                             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
                                 OutlinedButton(onClick={if(removeSubmission(selected,task))message="Local submission removed." else message="No local file found."},enabled=complete,modifier=Modifier.weight(1f)){Text("Remove Submission",fontSize=9.sp)}
