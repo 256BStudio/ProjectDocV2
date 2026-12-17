@@ -138,14 +138,14 @@ class MainActivity : ComponentActivity() {
 
     private fun clean(s:String)=s.trim().replace(Regex("[^A-Za-z0-9 ._-]"),"").replace(Regex("\\s+")," ")
     private fun fileBase(s:SchoolAssignment,t:String):String { val category=when(t) { "Delivery Receipt (DR)"->"DR"; "Inspection and Acceptance Report (IAR)"->"IAR"; "Inventory Transfer Report (ITR)"->"ITR"; "Certificate of Complete Delivery (CCD)"->"CCD"; "Package/Item"->"Package Item"; else->t }; return "${clean(category)} ${clean(s.project)}_${clean(s.schoolId)}_${clean(s.schoolName)}" }
-    private fun addPending(s:SchoolAssignment,t:String,name:String,mime:String,uri:String) {
+    private fun addPending(s:SchoolAssignment,t:String,name:String,mime:String,uri:String) = synchronized(ProjectDocQueueLock.lock) {
         val a=JSONArray(prefs.getString("pending_files","[]"))
         a.put(JSONObject().put("assignment_id",s.id).put("uploaded_by",SupabaseApi.parseProfile(prefs.getString("profile","").orEmpty())?.id.orEmpty())
             .put("school_catalog_id",s.schoolCatalogId).put("school_id",s.schoolId).put("school_name",s.schoolName)
             .put("project",s.project).put("lot",s.lot).put("region",s.region).put("division",s.division).put("task",t).put("file_name",name).put("mime_type",mime).put("local_uri",uri).put("created_at",System.currentTimeMillis()))
-        prefs.edit().putString("pending_files",a.toString()).apply()
+        prefs.edit().putString("pending_files",a.toString()).commit()
     }
-    private fun removePending(s:SchoolAssignment,task:String):Boolean {
+    private fun removePending(s:SchoolAssignment,task:String):Boolean = synchronized(ProjectDocQueueLock.lock) {
         val pendingOld=JSONArray(prefs.getString("pending_files","[]"))
         val pendingKept=JSONArray()
         val completedOld=JSONArray(prefs.getString("completed_files","[]"))
@@ -171,7 +171,7 @@ class MainActivity : ComponentActivity() {
         }
         prefs.edit().putString("pending_files",pendingKept.toString()).putString("completed_files",completedKept.toString()).putString("delete_queue",deleteQueue.toString()).apply()
         if(removed && deleteQueue.length()>0) scheduleDriveSync()
-        return removed
+        removed
     }
     private fun storePhoto(path:String,s:SchoolAssignment,t:String):String {
         val source=File(path)
@@ -310,22 +310,24 @@ private fun ProjectDocApp(
                 prefs.edit().putString("cached_assignments",cachedJson.toString()).apply()
                 runCatching { SupabaseApi.submissions(token,p.id) }.onSuccess { remoteRows ->
                     val remoteIds=remoteRows.map { it.id }.toSet()
-                    val merged=JSONArray()
-                    val oldCompleted=JSONArray(prefs.getString("completed_files","[]"))
-                    for(i in 0 until oldCompleted.length()) {
-                        val old=oldCompleted.getJSONObject(i)
-                        val submissionId=old.optString("submission_id")
-                        if(submissionId.isBlank() || submissionId !in remoteIds) merged.put(old)
-                    }
                     val remoteDone=mutableSetOf<String>()
-                    remoteRows.filter { it.deletedAt.isBlank() && it.driveFileId.isNotBlank() }.forEach { row ->
-                        merged.put(JSONObject().put("submission_id",row.id).put("assignment_id",row.assignmentId)
-                            .put("school_catalog_id",row.schoolCatalogId).put("task",row.task).put("file_name",row.fileName)
-                            .put("mime_type",row.mimeType).put("local_uri",row.localUri).put("drive_file_id",row.driveFileId)
-                            .put("drive_web_url",row.driveUrl).put("drive_folder_id",row.folderId).put("drive_folder_path",row.folderPath))
-                        if(row.schoolCatalogId>0 && row.task.isNotBlank()) remoteDone += "${row.schoolCatalogId}:${row.task}"
+                    synchronized(ProjectDocQueueLock.lock) {
+                        val merged=JSONArray()
+                        val oldCompleted=JSONArray(prefs.getString("completed_files","[]"))
+                        for(i in 0 until oldCompleted.length()) {
+                            val old=oldCompleted.getJSONObject(i)
+                            val submissionId=old.optString("submission_id")
+                            if(submissionId.isBlank() || submissionId !in remoteIds) merged.put(old)
+                        }
+                        remoteRows.filter { it.deletedAt.isBlank() && it.driveFileId.isNotBlank() }.forEach { row ->
+                            merged.put(JSONObject().put("submission_id",row.id).put("assignment_id",row.assignmentId)
+                                .put("school_catalog_id",row.schoolCatalogId).put("task",row.task).put("file_name",row.fileName)
+                                .put("mime_type",row.mimeType).put("local_uri",row.localUri).put("drive_file_id",row.driveFileId)
+                                .put("drive_web_url",row.driveUrl).put("drive_folder_id",row.folderId).put("drive_folder_path",row.folderPath))
+                            if(row.schoolCatalogId>0 && row.task.isNotBlank()) remoteDone += "${row.schoolCatalogId}:${row.task}"
+                        }
+                        prefs.edit().putString("completed_files",merged.toString()).commit()
                     }
-                    prefs.edit().putString("completed_files",merged.toString()).apply()
                     done=done+remoteDone
                 }
             }.onFailure { online=false; notice="Offline mode: using saved assignments." }
