@@ -52,12 +52,13 @@ class PhotoCaptureActivity : ComponentActivity() {
             runCatching {
                 val provider = providerFuture.get()
                 val preview = Preview.Builder().build().also { it.setSurfaceProvider(view.surfaceProvider) }
-                imageCapture = ImageCapture.Builder()
+                val captureUseCase = ImageCapture.Builder()
                     .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
                     .setTargetRotation(view.display.rotation)
                     .build()
+                imageCapture = captureUseCase
                 provider.unbindAll()
-                provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageCapture)
+                provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, captureUseCase)
             }.onFailure { onError(it.message ?: "Camera could not start.") }
         }, ContextCompat.getMainExecutor(this))
     }
