@@ -398,7 +398,7 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
                             OutlinedTextField(editPassword,{editPassword=it},Modifier.fillMaxWidth(),label={Text("New Password (leave blank to keep current)")},singleLine=true,visualTransformation=PasswordVisualTransformation())
                             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(onClick={editingId="";editPassword=""},modifier=Modifier.weight(1f)){Text("Cancel")}
-                                Button(onClick={scope.launch{runCatching{SupabaseApi.adminAction(token,JSONObject().put("action","update_credentials").put("profile_id",person.id).put("username",editUsername).put("password",editPassword))}.onSuccess{people=SupabaseApi.personnel(token);setNotice("Credentials updated.");editingId="";editPassword=""}.onFailure{setNotice(it.message.orEmpty())}},modifier=Modifier.weight(1f)){Text("Save Changes")}
+                                Button(onClick={scope.launch{runCatching{SupabaseApi.adminAction(token,JSONObject().put("action","update_credentials").put("profile_id",person.id).put("username",editUsername).put("password",editPassword))}.onSuccess{people=SupabaseApi.personnel(token);setNotice("Credentials updated.");editingId="";editPassword=""}.onFailure{setNotice(it.message.orEmpty())}}},modifier=Modifier.weight(1f)){Text("Save Changes")}
                             }
                         }
                     }
