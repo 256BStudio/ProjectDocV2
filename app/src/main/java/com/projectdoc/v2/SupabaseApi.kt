@@ -234,7 +234,7 @@ object SupabaseApi {
     suspend fun adminOverview(token: String): JSONObject {
         val profiles = JSONArray(execute(request("/rest/v1/profiles?select=id&is_active=eq.true&role=neq.admin", token)))
         val assignments = JSONArray(execute(request("/rest/v1/assignments?select=id,school_catalog_id,school_catalog(lot_name)&is_active=eq.true", token)))
-        val submissions = JSONArray(execute(request("/rest/v1/submissions?select=id&drive_file_id=not.is.null&deleted_at=is.null", token)))
+        val submissions = JSONArray(execute(request("/rest/v1/submissions?select=id,drive_file_id,review_status,sync_status&deleted_at=is.null", token)))
         val uniqueSchools = mutableSetOf<Long>()
         val uniqueLots = mutableSetOf<String>()
         for (i in 0 until assignments.length()) {
@@ -242,8 +242,18 @@ object SupabaseApi {
             uniqueSchools += row.optLong("school_catalog_id")
             row.optJSONObject("school_catalog")?.optString("lot_name")?.takeIf { it.isNotBlank() }?.let { uniqueLots += it }
         }
+        var uploaded=0
+        var pendingReview=0
+        var failed=0
+        for(i in 0 until submissions.length()) {
+            val row=submissions.getJSONObject(i)
+            if(row.optString("drive_file_id").isNotBlank()) uploaded++
+            if(row.optString("review_status")=="Pending Review") pendingReview++
+            if(row.optString("sync_status")=="failed" || row.optString("review_status")=="Upload Failed") failed++
+        }
         return JSONObject().put("personnel", profiles.length()).put("assignments", assignments.length())
-            .put("schools", uniqueSchools.size).put("lots", uniqueLots.size).put("uploaded", submissions.length())
+            .put("schools", uniqueSchools.size).put("lots", uniqueLots.size).put("uploaded", uploaded)
+            .put("pending_review",pendingReview).put("failed",failed)
     }
 
     fun profileJson(profile: DocProfile): String = JSONObject().put("id", profile.id).put("username", profile.username)
