@@ -124,18 +124,31 @@ class MainActivity : ComponentActivity() {
         prefs.edit().putString("pending_files",a.toString()).apply()
     }
     private fun removePending(s:SchoolAssignment,task:String):Boolean {
-        val old=JSONArray(prefs.getString("pending_files","[]"))
-        val kept=JSONArray()
+        val pendingOld=JSONArray(prefs.getString("pending_files","[]"))
+        val pendingKept=JSONArray()
+        val completedOld=JSONArray(prefs.getString("completed_files","[]"))
+        val completedKept=JSONArray()
+        val deleteQueue=JSONArray(prefs.getString("delete_queue","[]"))
         var removed=false
-        for(i in 0 until old.length()) {
-            val row=old.getJSONObject(i)
-            if(row.optLong("school_catalog_id")==s.schoolCatalogId && row.optString("task")==task) {
-                val raw=row.optString("local_uri")
-                runCatching { if(raw.startsWith("content://")) contentResolver.delete(Uri.parse(raw),null,null) else File(raw).delete() }
-                removed=true
-            } else kept.put(row)
+        fun deleteLocal(raw:String) {
+            runCatching { if(raw.startsWith("content://")) contentResolver.delete(Uri.parse(raw),null,null) else File(raw).delete() }
         }
-        prefs.edit().putString("pending_files",kept.toString()).apply()
+        fun queueRemote(row:JSONObject) {
+            val driveId=row.optString("drive_file_id")
+            if(driveId.isNotBlank()) deleteQueue.put(JSONObject().put("drive_file_id",driveId).put("submission_id",row.optString("submission_id")))
+        }
+        for(i in 0 until pendingOld.length()) {
+            val row=pendingOld.getJSONObject(i)
+            if(row.optLong("school_catalog_id")==s.schoolCatalogId && row.optString("task")==task) { deleteLocal(row.optString("local_uri")); queueRemote(row); removed=true }
+            else pendingKept.put(row)
+        }
+        for(i in 0 until completedOld.length()) {
+            val row=completedOld.getJSONObject(i)
+            if(row.optLong("school_catalog_id")==s.schoolCatalogId && row.optString("task")==task) { deleteLocal(row.optString("local_uri")); queueRemote(row); removed=true }
+            else completedKept.put(row)
+        }
+        prefs.edit().putString("pending_files",pendingKept.toString()).putString("completed_files",completedKept.toString()).putString("delete_queue",deleteQueue.toString()).apply()
+        if(removed && deleteQueue.length()>0) scheduleDriveSync()
         return removed
     }
     private fun storePhoto(b:Bitmap,s:SchoolAssignment,t:String):String {
