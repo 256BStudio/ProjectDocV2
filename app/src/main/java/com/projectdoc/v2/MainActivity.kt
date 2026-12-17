@@ -300,7 +300,7 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
                     Checkbox(person.id in pickedPeople,{v->pickedPeople=if(v)pickedPeople+person.id else pickedPeople-person.id})
                     Column{Text(person.displayName,fontWeight=FontWeight.Bold);Text("@${person.username} • ${person.role}",fontSize=10.sp,color=Muted)}
                 }}
-                item{Button(onClick={scope.launch{runCatching{SupabaseApi.adminAction(token,JSONObject().put("action","assign_schools").put("profile_ids",JSONArray(pickedPeople)).put("school_catalog_ids",JSONArray(pickedSchools)))}.onSuccess{setNotice("Assignments saved.");pickedPeople=emptySet();pickedSchools=emptySet()}.onFailure{setNotice(it.message.orEmpty())}}},enabled=pickedSchools.isNotEmpty()&&pickedPeople.isNotEmpty(),Modifier.fillMaxWidth()){Text("Assign Selected Schools")}}
+                item{Button(onClick={scope.launch{runCatching{SupabaseApi.adminAction(token,JSONObject().put("action","assign_schools").put("profile_ids",JSONArray(pickedPeople)).put("school_catalog_ids",JSONArray(pickedSchools)))}.onSuccess{setNotice("Assignments saved.");pickedPeople=emptySet();pickedSchools=emptySet()}.onFailure{setNotice(it.message.orEmpty())}}},enabled=pickedSchools.isNotEmpty()&&pickedPeople.isNotEmpty(),modifier=Modifier.fillMaxWidth()){Text("Assign Selected Schools")}}
                 if(notice.isNotBlank())item{Text(notice,color=Navy,fontSize=12.sp)}
             }
             else -> LazyColumn(Modifier.weight(1f).padding(16.dp)){item{Heading("School Files")};item{Text("File browsing and full-screen previews will populate when Drive sync is connected.",color=Muted)}}
