@@ -168,11 +168,16 @@ private fun ProjectDocApp(
                 }
             }
             runCatching { SupabaseApi.assignments(token,p.id) }.onSuccess { rows ->
-                assignments=rows; online=true
-                prefs.edit().putString("cached_assignments",JSONArray().apply { assignments.forEach { s ->
-                    put(JSONObject().put("id",s.id).put("schoolCatalogId",s.schoolCatalogId).put("project",s.project).put("lot",s.lot)
-                        .put("region",s.region).put("division",s.division).put("schoolId",s.schoolId).put("schoolName",s.schoolName).put("type",s.type))
-                }.toString()).apply()
+                assignments=rows
+                online=true
+                val cachedJson=JSONArray()
+                rows.forEach { s ->
+                    cachedJson.put(JSONObject().put("id",s.id).put("schoolCatalogId",s.schoolCatalogId)
+                        .put("project",s.project).put("lot",s.lot).put("region",s.region)
+                        .put("division",s.division).put("schoolId",s.schoolId)
+                        .put("schoolName",s.schoolName).put("type",s.type))
+                }
+                prefs.edit().putString("cached_assignments",cachedJson.toString()).apply()
             }.onFailure { online=false; notice="Offline mode: using saved assignments." }
         }
     }
