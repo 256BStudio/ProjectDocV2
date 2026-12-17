@@ -16,7 +16,8 @@ data class SchoolAssignment(
     val id: String, val schoolCatalogId: Long, val project: String, val lot: String,
     val region: String, val division: String, val schoolId: String, val schoolName: String, val type: String
 )
-data class SchoolOption(val id: Long, val project: String, val lot: String, val region: String, val division: String, val sid: String, val name: String)\ndata class AdminFile(val id:String,val category:String,val fileName:String,val mimeType:String,val driveUrl:String,val reviewStatus:String,val submittedAt:String,val project:String,val lot:String,val schoolId:String,val schoolName:String,val region:String,val division:String,val uploader:String)
+data class SchoolOption(val id: Long, val project: String, val lot: String, val region: String, val division: String, val sid: String, val name: String)
+data class AdminFile(val id:String,val category:String,val fileName:String,val mimeType:String,val driveUrl:String,val reviewStatus:String,val submittedAt:String,val project:String,val lot:String,val schoolId:String,val schoolName:String,val region:String,val division:String,val uploader:String)
 data class LoginResult(val accessToken: String, val refreshToken: String, val profile: DocProfile)
 
 object SupabaseApi {
