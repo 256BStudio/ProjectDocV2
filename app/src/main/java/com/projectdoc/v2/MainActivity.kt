@@ -392,8 +392,13 @@ private fun PersonnelPanel(
                             Text("File Name: ${if(complete)"Saved to phone upload queue" else "—"}",fontSize=10.sp,color=Muted)
                             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
                                 OutlinedButton(onClick={if(removeSubmission(selected,task))message="Local submission removed." else message="No local file found."},enabled=complete,modifier=Modifier.weight(1f)){Text("Remove",fontSize=10.sp)}
-                                OutlinedButton(onClick={onGalleryForTask(onGallery,assignments.firstOrNull{it.schoolCatalogId==selected.schoolCatalogId && it.type==if(photo)"coverage" else "scanner"} ?: selected,task,saveImage,isDone,onSaved){message=it}},modifier=Modifier.weight(1f)){Text("Gallery",fontSize=10.sp)}
+                                OutlinedButton(onClick={
+                                    if(complete) removeSubmission(selected,task)
+                                    val taskSchool=assignments.firstOrNull{it.schoolCatalogId==selected.schoolCatalogId && it.type==if(photo)"coverage" else "scanner"} ?: selected
+                                    onGallery{uri->runCatching{saveImage(uri,taskSchool,task)}.onSuccess{onSaved(selected,task);message="Saved locally: $it"}.onFailure{message=it.message.orEmpty()}}
+                                },modifier=Modifier.weight(1f)){Text("Gallery",fontSize=10.sp)}
                                 Button(onClick={
+                                    if(complete) removeSubmission(selected,task)
                                     val taskSchool=assignments.firstOrNull{it.schoolCatalogId==selected.schoolCatalogId && it.type==if(photo)"coverage" else "scanner"} ?: selected
                                     if(photo) onCamera{b->runCatching{savePhoto(b,taskSchool,task)}.onSuccess{onSaved(selected,task);message="Saved locally: $it"}.onFailure{message=it.message.orEmpty()}}
                                     else onScanner{u->runCatching{savePdf(u,taskSchool,task)}.onSuccess{onSaved(selected,task);message="Saved locally: $it"}.onFailure{message=it.message.orEmpty()}}
