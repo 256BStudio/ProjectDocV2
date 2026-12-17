@@ -8,6 +8,15 @@ import java.io.ByteArrayOutputStream
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
+import com.google.android.gms.auth.api.signin.GoogleSignIn
+import com.google.android.gms.auth.api.signin.GoogleSignInOptions
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.Scope
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -58,6 +67,22 @@ class MainActivity : ComponentActivity() {
     private var pdfResult: ((Uri) -> Unit)? = null
     private val camera = registerForActivityResult(ActivityResultContracts.TakePicturePreview()) { it?.let { b -> photoResult?.invoke(b) } }
     private val gallery = registerForActivityResult(ActivityResultContracts.GetContent()) { it?.let { u -> galleryResult?.invoke(u) } }
+    private val driveSignIn = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == RESULT_OK) {
+            runCatching { GoogleSignIn.getSignedInAccountFromIntent(result.data).getResult(ApiException::class.java) }
+                .onSuccess { account -> prefs.edit().putString("drive_account",account.email.orEmpty()).apply(); scheduleDriveSync() }
+        }
+    }
+    private fun connectDrive() {
+        val options=GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+            .requestEmail().requestScopes(Scope("https://www.googleapis.com/auth/drive")).build()
+        driveSignIn.launch(GoogleSignIn.getClient(this,options).signInIntent)
+    }
+    private fun scheduleDriveSync() {
+        val constraints=Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+        val request=OneTimeWorkRequestBuilder<DriveSyncWorker>().setConstraints(constraints).build()
+        WorkManager.getInstance(this).enqueueUniqueWork("projectdoc-drive-sync",ExistingWorkPolicy.KEEP,request)
+    }
     private val scanner = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         if (result.resultCode == RESULT_OK) GmsDocumentScanningResult.fromActivityResultIntent(result.data)?.pdf?.uri?.let { pdfResult?.invoke(it) }
     }
@@ -120,7 +145,7 @@ class MainActivity : ComponentActivity() {
         val uri=contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values) ?: error("Cannot create photo")
         contentResolver.openOutputStream(uri)?.use { if(!b.compress(Bitmap.CompressFormat.JPEG,92,it)) error("Photo save failed") } ?: error("Cannot write photo")
         values.clear(); values.put(MediaStore.Images.Media.IS_PENDING,0); contentResolver.update(uri,values,null,null)
-        addPending(s,t,name,"image/jpeg",uri.toString()); return name
+        addPending(s,t,name,"image/jpeg",uri.toString()); scheduleDriveSync(); return name
     }
     private fun storeGallery(src:Uri,s:SchoolAssignment,t:String):String {
         val name=fileBase(s,t)+".jpg"
@@ -138,14 +163,14 @@ class MainActivity : ComponentActivity() {
         if(compressed.size()>9_900_000) { contentResolver.delete(dest,null,null); error("Photo exceeds the 9.9 MB limit.") }
         contentResolver.openOutputStream(dest).use { output -> if(output==null) error("Cannot save selected image"); output.write(compressed.toByteArray()) }
         values.clear(); values.put(MediaStore.Images.Media.IS_PENDING,0); contentResolver.update(dest,values,null,null)
-        addPending(s,t,name,"image/jpeg",dest.toString()); return name
+        addPending(s,t,name,"image/jpeg",dest.toString()); scheduleDriveSync(); return name
     }
     private fun storePdf(src:Uri,s:SchoolAssignment,t:String):String {
         val dir=File(getExternalFilesDir(android.os.Environment.DIRECTORY_DOCUMENTS),"ProjectDocV2/${clean(s.project)}/${clean(s.schoolId)}_${clean(s.schoolName)}")
         dir.mkdirs(); val name=fileBase(s,t)+".pdf"; val file=File(dir,name)
         contentResolver.openInputStream(src).use { input -> FileOutputStream(file).use { output -> if(input==null) error("Cannot read scanned PDF"); input.copyTo(output) } }
         if(file.length()>9_900_000) { file.delete(); error("Scanned PDF exceeds the 9.9 MB limit. Reduce page count or rescan at a lower size.") }
-        addPending(s,t,name,"application/pdf",file.absolutePath); return name
+        addPending(s,t,name,"application/pdf",file.absolutePath); scheduleDriveSync(); return name
     }
 }
 
@@ -217,7 +242,7 @@ private fun ProjectDocApp(
         } }
     } else if(profile!!.role=="admin") AdminPanel(profile!!,token,online,tab,{tab=it},notice,{notice=it},scope) {
         prefs.edit().clear().apply(); profile=null; token=""; assignments=emptyList()
-    } else PersonnelPanel(profile!!,assignments,online,pending,tab,{tab=it},selectedSchool,{selectedSchool=it;tab="Work"},
+    } else PersonnelPanel(profile!!,assignments,online,pending,driveAccount,onConnectDrive,tab,{tab=it},selectedSchool,{selectedSchool=it;tab="Work"},
         onSignOut={prefs.edit().clear().apply();profile=null;token="";assignments=emptyList()},
         onCamera=onCamera,onGallery=onGallery,onScanner=onScanner,savePhoto=savePhoto,saveImage=saveImage,savePdf=savePdf,removeSubmission={ school,task -> val removed=removeSubmission(school,task); if(removed) done=done-"${school.schoolCatalogId}:$task"; pending=JSONArray(prefs.getString("pending_files","[]")).length(); removed },
         isDone={ school,task -> "${school.schoolCatalogId}:$task" in done },
@@ -312,7 +337,7 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
 
 @Composable
 private fun PersonnelPanel(
-    p:DocProfile,assignments:List<SchoolAssignment>,online:Boolean,pending:Int,tab:String,setTab:(String)->Unit,
+    p:DocProfile,assignments:List<SchoolAssignment>,online:Boolean,pending:Int,driveAccount:String,onConnectDrive:()->Unit,tab:String,setTab:(String)->Unit,
     selected:SchoolAssignment?,select:(SchoolAssignment)->Unit,onSignOut:()->Unit,
     onCamera:(((Bitmap)->Unit)->Unit),onGallery:(((Uri)->Unit)->Unit),onScanner:(((Uri)->Unit)->Unit),
     savePhoto:(Bitmap,SchoolAssignment,String)->String,saveImage:(Uri,SchoolAssignment,String)->String,savePdf:(Uri,SchoolAssignment,String)->String,removeSubmission:(SchoolAssignment,String)->Boolean,
@@ -361,7 +386,7 @@ private fun PersonnelPanel(
                 item{Heading("Field Operations")}
                 item{Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){Metric("Assigned Schools",schools.size.toString(),Modifier.weight(1f));Metric("Pending Uploads",pending.toString(),Modifier.weight(1f))}}
                 item{Heading("Google Drive Sync")}
-                item{Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(14.dp)).padding(14.dp)){Text("Drive account: Disconnected",color=Red,fontWeight=FontWeight.Bold);Text("Connect the Google account to sync pending files to the shared ProjectDocV2 folder.",fontSize=11.sp,color=Muted);OutlinedButton(onClick={message="Google Drive OAuth client ID and consent configuration are still required."}){Text("Connect Google Drive")}}}
+                item{Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(14.dp)).padding(14.dp)){Text(if(driveAccount.isBlank())"Drive account: Disconnected" else "Drive account: Connected",color=if(driveAccount.isBlank())Red else Green,fontWeight=FontWeight.Bold);Text(if(driveAccount.isBlank())"Connect the Google account to sync pending files to the shared ProjectDocV2 folder." else driveAccount,fontSize=11.sp,color=Muted);OutlinedButton(onClick=onConnectDrive){Text(if(driveAccount.isBlank())"Connect Google Drive" else "Reconnect Google Drive")}}}
                 item{Heading("Offline Upload Queue")};item{Text("$pending File(s) Waiting on This Phone",color=Muted,fontSize=12.sp)}
                 if(message.isNotBlank())item{Text(message,color=Navy,fontSize=11.sp)}
             }
