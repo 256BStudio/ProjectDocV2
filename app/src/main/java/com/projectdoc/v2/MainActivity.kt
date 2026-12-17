@@ -643,7 +643,7 @@ private fun PersonnelPanel(
                             Row(verticalAlignment=Alignment.CenterVertically){Text(task,fontWeight=FontWeight.Black,color=Ink,modifier=Modifier.weight(1f));Icon(Icons.Default.Info,"Instructions",tint=Muted)}
                             Text(if(photo)"Photo Evidence" else "Multi-page Scanned PDF",fontSize=10.sp,color=Muted)
                             if(!photo) {
-                                Text("Full Scanner • Auto Capture • Manual Shutter • Crop • Filters • Enhance",fontSize=9.sp,color=Navy,fontWeight=FontWeight.SemiBold)
+                                Text("Scanner Mode • Multi-page Scan • Crop • Rotate • Filters • Auto Enhance",fontSize=9.sp,color=Navy,fontWeight=FontWeight.SemiBold)
                                 Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
                                     listOf(5,10,20,30).forEach { limit -> FilterChip(pageLimit==limit,{pageLimit=limit},{Text("${limit} Pages",fontSize=9.sp)}) }
                                 }
@@ -677,7 +677,7 @@ private fun PersonnelPanel(
                                         val documentName=if(task=="Others") "Others|" + (if(otherType=="Custom Task") customOther.ifBlank{"Custom Task"} else otherType) else task
                                         runCatching{savePdf(u,taskSchool,documentName,paperSize)}.onSuccess{onSaved(selected,task);message="Saved locally: $it"}.onFailure{message=it.message.orEmpty()}
                                     }
-                                },modifier=Modifier.weight(1f)){Text(if(complete && task!="Others")"Retake" else if(task=="Others")"Add File" else "Capture",fontSize=10.sp)}
+                                },modifier=Modifier.weight(1f)){Text(if(task=="Others")"Add File" else if(complete)"Retake Scan" else "Open Scanner",fontSize=10.sp)}
                             }
                         }
                     }
