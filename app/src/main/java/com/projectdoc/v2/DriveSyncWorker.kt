@@ -142,6 +142,7 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                             next.put(current)
                         }
                         prefs.edit().putString("pending_files",next.toString()).commit()
+                        if(found) saveCompleted(item,submissionId,driveFileId,driveUrl,folderId,folderPath)
                         found
                     }
                     if(!stillQueued) {
@@ -149,7 +150,6 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                         markSubmissionDeleted(submissionId,supabaseToken)
                         continue
                     }
-                    saveCompleted(item, submissionId, driveFileId, driveUrl, folderId, folderPath)
                 } catch (e: UserRecoverableAuthException) {
                     throw e
                 } catch (_: Exception) {
