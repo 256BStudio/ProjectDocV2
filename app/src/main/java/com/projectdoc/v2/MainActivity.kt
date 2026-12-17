@@ -31,6 +31,7 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -475,26 +476,28 @@ private fun IntroScreen() {
     var hideBackground by remember { mutableStateOf(false) }
     var typedWord by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
-        delay(180)
+        delay(100)
         showLogo=true
-        delay(1250)
+        delay(1600)
         moveLogo=true
         showWord=true
-        "ProjectDoc".forEach { character -> typedWord += character; delay(78) }
-        delay(300)
+        "ProjectDoc".forEach { character -> typedWord += character; delay(55) }
+        delay(550)
         fadeOut=true
-        delay(350)
+        delay(450)
         hideBackground=true
     }
-    val logoAlpha by animateFloatAsState(if(!showLogo) 0f else if(fadeOut) 0f else 1f,animationSpec=tween(if(fadeOut)300 else 850),label="pdLogoFade")
+    val logoAlpha by animateFloatAsState(if(!showLogo) 0f else if(fadeOut) 0f else 1f,animationSpec=tween(if(fadeOut)450 else 2200),label="pdLogoFade")
     val wordAlpha by animateFloatAsState(if(showWord&&!fadeOut)1f else 0f,animationSpec=tween(300),label="pdWordFade")
-    val logoOffset by animateDpAsState(if(moveLogo)(-92).dp else 0.dp,animationSpec=tween(550),label="pdLogoMove")
-    val backgroundAlpha by animateFloatAsState(if(hideBackground)0f else 1f,animationSpec=tween(700),label="pdBackgroundFade")
+    val logoOffset by animateDpAsState(if(moveLogo)(-22).dp else 0.dp,animationSpec=tween(550),label="pdLogoMove")
+    val backgroundAlpha by animateFloatAsState(if(hideBackground)0f else 1f,animationSpec=tween(1000),label="pdBackgroundFade")
     Box(Modifier.fillMaxSize().background(Canvas),contentAlignment=Alignment.Center) {
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=backgroundAlpha)))
         Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)) {
-            Image(painterResource(R.drawable.pd_logo),contentDescription="ProjectDoc PD logo",
-                modifier=Modifier.size(164.dp).alpha(logoAlpha).offset(y=logoOffset))
+            Box(Modifier.size(92.dp).background(Color(0xFFF6F3EF),RoundedCornerShape(24.dp))
+                .alpha(logoAlpha).offset(y=logoOffset),contentAlignment=Alignment.Center) {
+                Image(painterResource(R.drawable.pd_logo),contentDescription="ProjectDoc PD logo",modifier=Modifier.fillMaxSize().padding(6.dp))
+            }
             Text(typedWord,color=Color.White.copy(alpha=wordAlpha),fontSize=25.sp,fontWeight=FontWeight.SemiBold)
         }
     }
@@ -740,16 +743,43 @@ private fun PersonnelPanel(
             trailingText=if(pending>0) "$pending File(s) Waiting" else null)
         if(tab=="Work"&&selected!=null){
             Column(Modifier.weight(1f)){
-                Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically){IconButton(onClick={setTab("Assigned Schools")}){Icon(Icons.Default.ArrowBack,"Back")};Column{Text(selected.schoolId,color=Muted,fontSize=10.sp);Text(selected.schoolName,fontWeight=FontWeight.Bold,color=Ink);Text("${selected.project} - ${selected.lot} • ${selected.division}",fontSize=10.sp,color=Muted)}}
                 val completed=tasks.count{isDone(selected,it)}
-                Row(Modifier.fillMaxWidth().padding(horizontal=14.dp).background(Color.White,RoundedCornerShape(12.dp)).padding(12.dp),verticalAlignment=Alignment.CenterVertically){Text("Evidence Checklist",fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));Text("$completed of ${tasks.size} Completed",color=Navy,fontWeight=FontWeight.Bold,fontSize=11.sp)}
+                Column(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=8.dp)
+                    .background(Color.White,RoundedCornerShape(24.dp)).border(1.dp,Color(0xFFD0D8E2),RoundedCornerShape(24.dp))
+                    .padding(horizontal=15.dp,vertical=13.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                        TextButton(onClick={setTab("Assigned Schools")},contentPadding=PaddingValues(horizontal=6.dp,vertical=3.dp)) {
+                            Icon(Icons.Default.ArrowBack,contentDescription=null,modifier=Modifier.size(14.dp))
+                            Spacer(Modifier.width(3.dp)); Text("Assigned Schools",fontSize=11.sp)
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Surface(color=Color(0xFFE6EEFF),shape=RoundedCornerShape(999.dp)) {
+                            Text("ID: ${selected.schoolId}",color=Navy,fontSize=10.sp,fontWeight=FontWeight.Bold,
+                                modifier=Modifier.padding(horizontal=9.dp,vertical=5.dp))
+                        }
+                    }
+                    Text(selected.schoolName,fontWeight=FontWeight.Bold,color=Ink,fontSize=17.sp)
+                    Text("${selected.project} - ${selected.lot} - ${selected.division}",fontSize=10.sp,color=Muted,
+                        fontStyle=androidx.compose.ui.text.font.FontStyle.Italic)
+                    Column(Modifier.fillMaxWidth().padding(top=4.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                        Row(verticalAlignment=Alignment.CenterVertically) {
+                            Text("Evidence Checklist",fontWeight=FontWeight.Bold,fontSize=11.sp,color=Ink,modifier=Modifier.weight(1f))
+                            Text("$completed of ${tasks.size} Completed",color=Ink,fontWeight=FontWeight.Bold,fontSize=11.sp)
+                        }
+                        val progress=if(tasks.isEmpty()) 0f else completed.toFloat()/tasks.size.toFloat()
+                        Box(Modifier.fillMaxWidth().height(8.dp).background(Color(0xFFDFE6EE),RoundedCornerShape(999.dp))) {
+                            Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(Navy,RoundedCornerShape(999.dp)))
+                        }
+                    }
+                }
                 LazyColumn(Modifier.weight(1f).padding(12.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
                     items(tasks){task->
                         val photo=task=="Package/Item"||task=="Receiving Personnel"||task=="Delivery Signage"
                         val complete=isDone(selected,task)
-                        Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(14.dp)).padding(12.dp)){
+                        Column(Modifier.fillMaxWidth().background(Color(0xFFEEF2F6),RoundedCornerShape(12.dp))
+                            .border(1.dp,Color(0xFFD0D8E2),RoundedCornerShape(12.dp)).padding(11.dp)){
                             Row(verticalAlignment=Alignment.CenterVertically){Text(task,fontWeight=FontWeight.Black,color=Ink,modifier=Modifier.weight(1f));IconButton(onClick={instructionTask=task}){Icon(Icons.Default.Info,"Instructions",tint=Muted)}}
-                            Text(if(photo)"Photo Evidence" else "Multi-page Scanned PDF",fontSize=10.sp,color=Muted)
+                            Text(if(photo)"Delivered Boxes & Equipments" else "Scanned Document • PDF",fontSize=10.sp,color=Muted)
                             if(!photo) {
                                 Text("Scanner Capture Mode",fontSize=10.sp,fontWeight=FontWeight.Bold,color=Ink)
                                 Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
