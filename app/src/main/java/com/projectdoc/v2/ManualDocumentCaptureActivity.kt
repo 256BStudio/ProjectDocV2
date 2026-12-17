@@ -132,7 +132,7 @@ private fun ManualDocumentCaptureScreen(activity: ManualDocumentCaptureActivity,
                 Text("Manual Document Scan", color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, fontSize = 18.sp)
                 Text("$count of $pageLimit pages captured", color = Color(0xFFD7E2F2), fontSize = 12.sp)
             }
-            TextButton(onClick = { activity.setResult(RESULT_CANCELED); activity.finish() }) { Text("Cancel", color = Color.White) }
+            TextButton(onClick = { activity.setResult(android.app.Activity.RESULT_CANCELED); activity.finish() }) { Text("Cancel", color = Color.White) }
         }
         if (permitted) AndroidView(factory = { preview }, modifier = Modifier.weight(1f).fillMaxWidth())
         else Column(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
