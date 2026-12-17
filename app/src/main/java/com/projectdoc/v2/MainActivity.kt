@@ -62,6 +62,7 @@ private val Muted = Color(0xFF65748B)
 
 class MainActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("projectdoc_v2", Context.MODE_PRIVATE) }
+    private var resumeCounter by mutableIntStateOf(0)
     private var photoResult: ((Bitmap) -> Unit)? = null
     private var galleryResult: ((Uri) -> Unit)? = null
     private var pdfResult: ((Uri) -> Unit)? = null
@@ -87,6 +88,8 @@ class MainActivity : ComponentActivity() {
         if (result.resultCode == RESULT_OK) GmsDocumentScanningResult.fromActivityResultIntent(result.data)?.pdf?.uri?.let { pdfResult?.invoke(it) }
     }
 
+    override fun onResume() { super.onResume(); resumeCounter++; if(prefs.getString("drive_account","").orEmpty().isNotBlank()) scheduleDriveSync() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = android.graphics.Color.rgb(241,244,249)
@@ -94,7 +97,7 @@ class MainActivity : ComponentActivity() {
         window.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         setContent {
             MaterialTheme(colorScheme = lightColorScheme(primary=Navy,onPrimary=Color.White,error=Red,background=Canvas,surface=Color.White)) {
-                ProjectDocApp(prefs, onConnectDrive={connectDrive()}, driveAccount=prefs.getString("drive_account","").orEmpty(),
+                ProjectDocApp(prefs, resumeCounter=resumeCounter, onConnectDrive={connectDrive()}, driveAccount=prefs.getString("drive_account","").orEmpty(),
                     onCamera = { cb -> photoResult=cb; camera.launch(null) },
                     onGallery = { cb -> galleryResult=cb; gallery.launch("image/*") },
                     onScanner = { cb ->
@@ -197,7 +200,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun ProjectDocApp(
-    prefs:android.content.SharedPreferences, onConnectDrive:()->Unit, driveAccount:String,
+    prefs:android.content.SharedPreferences, resumeCounter:Int, onConnectDrive:()->Unit, driveAccount:String,
     onCamera:(((Bitmap)->Unit)->Unit), onGallery:(((Uri)->Unit)->Unit), onScanner:(((Uri)->Unit)->Unit),
     savePhoto:(Bitmap,SchoolAssignment,String)->String, saveImage:(Uri,SchoolAssignment,String)->String, savePdf:(Uri,SchoolAssignment,String)->String, removeSubmission:(SchoolAssignment,String)->Boolean
 ) {
@@ -218,6 +221,20 @@ private fun ProjectDocApp(
     }) }
     var pending by remember { mutableIntStateOf(JSONArray(prefs.getString("pending_files","[]")).length()) }
     val scope= rememberCoroutineScope()
+    LaunchedEffect(resumeCounter) {
+        pending=JSONArray(prefs.getString("pending_files","[]")).length()
+        done=buildSet {
+            listOf("pending_files","completed_files").forEach { key ->
+                val queue=JSONArray(prefs.getString(key,"[]"))
+                for(i in 0 until queue.length()) {
+                    val row=queue.getJSONObject(i)
+                    val sid=row.optLong("school_catalog_id")
+                    val task=row.optString("task")
+                    if(sid>0 && task.isNotBlank()) add("$sid:$task")
+                }
+            }
+        }
+    }
 
     fun loadAssignments() {
         val p=profile ?: return
