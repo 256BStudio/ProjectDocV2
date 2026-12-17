@@ -5,6 +5,11 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.RectF
+import android.graphics.Paint
+import android.graphics.pdf.PdfDocument
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
 import java.io.ByteArrayOutputStream
 import android.net.Uri
 import android.os.Bundle
@@ -129,7 +134,7 @@ class MainActivity : ComponentActivity() {
                     },
                     savePhoto = { b,s,t -> storePhoto(b,s,t) },
                     saveImage = { u,s,t -> storeGallery(u,s,t) },
-                    savePdf = { u,s,t -> storePdf(u,s,t) },
+                    savePdf = { u,s,t,size -> storePdf(u,s,t,size) },
                     removeSubmission = { s,t -> removePending(s,t) }
                 )
             }
@@ -219,10 +224,49 @@ class MainActivity : ComponentActivity() {
         values.clear(); values.put(MediaStore.Images.Media.IS_PENDING,0); contentResolver.update(dest,values,null,null)
         addPending(s,t,name,"image/jpeg",dest.toString()); scheduleDriveSync(); return name
     }
-    private fun storePdf(src:Uri,s:SchoolAssignment,t:String):String {
+    private fun storePdf(src:Uri,s:SchoolAssignment,t:String,paperSize:String):String {
         val category=t.substringBefore("|")
         val filenameCategory=t.substringAfter("|",category)
         val name=fileBase(s,filenameCategory)+".pdf"
+        val resizedPdf=File(cacheDir,"projectdoc_${System.currentTimeMillis()}.pdf")
+        val pfd=contentResolver.openFileDescriptor(src,"r") ?: error("Cannot open scanned PDF")
+        val renderer=PdfRenderer(pfd)
+        val dimensions=when(paperSize) { "Letter"->612 to 792; "Legal"->612 to 1008; else->595 to 842 }
+        val normalized=PdfDocument()
+        try {
+            FileOutputStream(resizedPdf).use { output ->
+                for(index in 0 until renderer.pageCount) {
+                    renderer.openPage(index).use { page ->
+                        val targetWidth=dimensions.first*2
+                        val targetHeight=dimensions.second*2
+                        val scale=minOf(targetWidth.toFloat()/page.width,targetHeight.toFloat()/page.height)
+                        val bitmapWidth=(page.width*scale).toInt().coerceAtLeast(1)
+                        val bitmapHeight=(page.height*scale).toInt().coerceAtLeast(1)
+                        val bitmap=Bitmap.createBitmap(bitmapWidth,bitmapHeight,Bitmap.Config.ARGB_8888)
+                        page.render(bitmap,null,null,PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                        val info=PdfDocument.PageInfo.Builder(dimensions.first,dimensions.second,index+1).create()
+                        val outputPage=normalized.startPage(info)
+                        outputPage.canvas.drawColor(android.graphics.Color.WHITE)
+                        val fit=minOf(dimensions.first.toFloat()/bitmap.width,dimensions.second.toFloat()/bitmap.height)
+                        val drawWidth=bitmap.width*fit
+                        val drawHeight=bitmap.height*fit
+                        val destination=RectF((dimensions.first-drawWidth)/2f,(dimensions.second-drawHeight)/2f,
+                            (dimensions.first+drawWidth)/2f,(dimensions.second+drawHeight)/2f)
+                        outputPage.canvas.drawBitmap(bitmap,null,destination,Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                        normalized.finishPage(outputPage)
+                        bitmap.recycle()
+                    }
+                }
+                normalized.writeTo(output)
+            }
+        } catch(error:Exception) {
+            resizedPdf.delete()
+            throw error
+        } finally {
+            normalized.close()
+            renderer.close()
+            pfd.close()
+        }
         val relativePath="Documents/ProjectDocV2/${clean(s.project)}/${clean(s.lot)}/${clean(s.region)}/${clean(s.division)}/${clean(s.schoolId)}_${clean(s.schoolName)}/SCANNED DOCUMENTS"
         val values=ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME,name)
@@ -236,10 +280,11 @@ class MainActivity : ComponentActivity() {
             MediaStore.Downloads.EXTERNAL_CONTENT_URI else MediaStore.Files.getContentUri("external")
         val dest=contentResolver.insert(collection,values) ?: error("Cannot create scanned PDF")
         try {
-            contentResolver.openInputStream(src).use { input -> contentResolver.openOutputStream(dest).use { output ->
-                if(input==null||output==null) error("Cannot read or save scanned PDF")
+            resizedPdf.inputStream().use { input -> contentResolver.openOutputStream(dest).use { output ->
+                if(output==null) error("Cannot save scanned PDF")
                 input.copyTo(output)
             } }
+            resizedPdf.delete()
             val size=contentResolver.openFileDescriptor(dest,"r")?.use { it.statSize } ?: -1L
             if(size>9_900_000) error("Scanned PDF exceeds the 9.9 MB limit. Reduce page count or rescan at a lower size.")
             if(android.os.Build.VERSION.SDK_INT>=android.os.Build.VERSION_CODES.Q) {
@@ -260,7 +305,7 @@ class MainActivity : ComponentActivity() {
 private fun ProjectDocApp(
     prefs:android.content.SharedPreferences, resumeCounter:Int, onConnectDrive:()->Unit, driveAccount:String,
     onCamera:(((String)->Unit)->Unit), onGallery:(((Uri)->Unit)->Unit), onScanner:((String,Int,(Uri)->Unit)->Unit),
-    savePhoto:(String,SchoolAssignment,String)->String, saveImage:(Uri,SchoolAssignment,String)->String, savePdf:(Uri,SchoolAssignment,String)->String, removeSubmission:(SchoolAssignment,String)->Boolean
+    savePhoto:(String,SchoolAssignment,String)->String, saveImage:(Uri,SchoolAssignment,String)->String, savePdf:(Uri,SchoolAssignment,String,String)->String, removeSubmission:(SchoolAssignment,String)->Boolean
 ) {
     var profile by remember { mutableStateOf(SupabaseApi.parseProfile(prefs.getString("profile",null).orEmpty())) }
     var introVisible by remember { mutableStateOf(profile==null && !prefs.getBoolean("intro_seen",false)) }
@@ -558,10 +603,10 @@ private fun PersonnelPanel(
     p:DocProfile,assignments:List<SchoolAssignment>,online:Boolean,pending:Int,driveAccount:String,onConnectDrive:()->Unit,tab:String,setTab:(String)->Unit,
     selected:SchoolAssignment?,select:(SchoolAssignment)->Unit,onSignOut:()->Unit,
     onCamera:(((String)->Unit)->Unit),onGallery:(((Uri)->Unit)->Unit),onScanner:((String,Int,(Uri)->Unit)->Unit),
-    savePhoto:(String,SchoolAssignment,String)->String,saveImage:(Uri,SchoolAssignment,String)->String,savePdf:(Uri,SchoolAssignment,String)->String,removeSubmission:(SchoolAssignment,String)->Boolean,
+    savePhoto:(String,SchoolAssignment,String)->String,saveImage:(Uri,SchoolAssignment,String)->String,savePdf:(Uri,SchoolAssignment,String,String)->String,removeSubmission:(SchoolAssignment,String)->Boolean,
     isDone:(SchoolAssignment,String)->Boolean,submissionState:(SchoolAssignment,String)->String,submissionFileName:(SchoolAssignment,String)->String,onSaved:(SchoolAssignment,String)->Unit
 ) {
-    var search by remember{mutableStateOf("")};var filter by remember{mutableStateOf("All Schools")};var message by remember{mutableStateOf("")};var otherType by remember{mutableStateOf("SN")};var customOther by remember{mutableStateOf("")};var pageLimit by remember{mutableIntStateOf(20)}
+    var search by remember{mutableStateOf("")};var filter by remember{mutableStateOf("All Schools")};var message by remember{mutableStateOf("")};var otherType by remember{mutableStateOf("SN")};var customOther by remember{mutableStateOf("")};var pageLimit by remember{mutableIntStateOf(20)};var paperSize by remember{mutableStateOf("A4")}
     val canPhoto=p.role=="coverage"||p.role=="field";val canScan=p.role=="scanner"||p.role=="field"
     val schools=assignments.filter{(p.role=="field")||(canPhoto&&it.type=="coverage")||(canScan&&it.type=="scanner")}.distinctBy{it.schoolCatalogId}
     val tasks=buildList{if(canPhoto)addAll(listOf("Package/Item","Receiving Personnel","Delivery Signage"));if(canScan)addAll(listOf("Delivery Receipt (DR)","Inspection and Acceptance Report (IAR)","Inventory Transfer Report (ITR)","Certificate of Complete Delivery (CCD)","Others"))}
@@ -594,6 +639,10 @@ private fun PersonnelPanel(
                                 Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
                                     listOf(5,10,20,30).forEach { limit -> FilterChip(pageLimit==limit,{pageLimit=limit},{Text("${limit} Pages",fontSize=9.sp)}) }
                                 }
+                                Text("PDF Paper Size",fontSize=10.sp,fontWeight=FontWeight.Bold,color=Ink)
+                                Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                                    listOf("A4","Letter","Legal").forEach { size -> FilterChip(paperSize==size,{paperSize=size},{Text(size,fontSize=9.sp)}) }
+                                }
                             }
                             if(task=="Others") {
                                 Text("Other Document Type",fontSize=10.sp,fontWeight=FontWeight.Bold,color=Ink)
@@ -619,7 +668,7 @@ private fun PersonnelPanel(
                                     if(photo) onCamera{b->runCatching{savePhoto(b,taskSchool,task)}.onSuccess{onSaved(selected,task);message="Saved locally: $it"}.onFailure{message=it.message.orEmpty()}}
                                     else onScanner("Full",pageLimit){u->
                                         val documentName=if(task=="Others") "Others|" + (if(otherType=="Custom Task") customOther.ifBlank{"Custom Task"} else otherType) else task
-                                        runCatching{savePdf(u,taskSchool,documentName)}.onSuccess{onSaved(selected,task);message="Saved locally: $it"}.onFailure{message=it.message.orEmpty()}
+                                        runCatching{savePdf(u,taskSchool,documentName,paperSize)}.onSuccess{onSaved(selected,task);message="Saved locally: $it"}.onFailure{message=it.message.orEmpty()}
                                     }
                                 },modifier=Modifier.weight(1f)){Text(if(complete && task!="Others")"Retake" else if(task=="Others")"Add File" else "Capture",fontSize=10.sp)}
                             }
