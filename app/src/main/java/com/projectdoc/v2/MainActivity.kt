@@ -677,7 +677,7 @@ private fun PersonnelPanel(
                                         val documentName=if(task=="Others") "Others|" + (if(otherType=="Custom Task") customOther.ifBlank{"Custom Task"} else otherType) else task
                                         runCatching{savePdf(u,taskSchool,documentName,paperSize)}.onSuccess{onSaved(selected,task);message="Saved locally: $it"}.onFailure{message=it.message.orEmpty()}
                                     }
-                                },modifier=Modifier.weight(1f)){Text(if(task=="Others")"Add File" else if(complete)"Retake Scan" else "Open Scanner",fontSize=10.sp)}
+                                },modifier=Modifier.weight(1f)){Text(if(photo) { if(complete) "Retake" else "Capture" } else if(task=="Others") "Add File" else if(complete) "Retake Scan" else "Open Scanner",fontSize=10.sp)}
                             }
                         }
                     }
