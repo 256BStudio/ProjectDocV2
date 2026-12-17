@@ -93,6 +93,23 @@ object SupabaseApi {
         }
     }
 
+    suspend fun catalogValues(token:String, column:String, project:String="", lot:String="", region:String=""):List<String> {
+        require(column in setOf("project_name","lot_name","region","division")) { "Unsupported school catalog field." }
+        val values=linkedSetOf<String>()
+        var offset=0
+        while(offset<30000) {
+            val params=mutableListOf("select=$column","limit=1000","offset=$offset","order=$column.asc")
+            if(project.isNotBlank()) params += "project_name=eq.${URLEncoder.encode(project,"UTF-8")}"
+            if(lot.isNotBlank()) params += "lot_name=eq.${URLEncoder.encode(lot,"UTF-8")}"
+            if(region.isNotBlank()) params += "region=eq.${URLEncoder.encode(region,"UTF-8")}"
+            val rows=JSONArray(execute(request("/rest/v1/school_catalog?${params.joinToString("&")}",token)))
+            for(i in 0 until rows.length()) rows.optJSONObject(i)?.optString(column)?.trim()?.takeIf{it.isNotBlank()}?.let{values.add(it)}
+            if(rows.length()<1000) break
+            offset+=1000
+        }
+        return values.sortedWith(String.CASE_INSENSITIVE_ORDER)
+    }
+
     suspend fun searchSchools(token: String, search: String, project: String, lot: String, region: String, division: String, offset:Int=0): List<SchoolOption> {
         val params = mutableListOf("select=id,project_name,lot_name,region,division,school_id,school_name", "limit=100", "offset=$offset", "order=school_name.asc")
         if (project.isNotBlank()) params += "project_name=eq.${URLEncoder.encode(project, "UTF-8")}"
