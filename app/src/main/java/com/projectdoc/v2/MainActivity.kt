@@ -87,7 +87,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun clean(s:String)=s.trim().replace(Regex("[^A-Za-z0-9 ._-]"),"").replace(Regex("\\s+")," ")
-    private fun fileBase(s:SchoolAssignment,t:String)="${clean(t)} ${clean(s.project)}_${clean(s.schoolId)}_${clean(s.schoolName)}"
+    private fun fileBase(s:SchoolAssignment,t:String):String { val category=when(t) { "Delivery Receipt (DR)"->"DR"; "Inspection and Acceptance Report (IAR)"->"IAR"; "Inventory Transfer Report (ITR)"->"ITR"; "Certificate of Complete Delivery (CCD)"->"CCD"; "Package/Item"->"Package Item"; else->t }; return "${clean(category)} ${clean(s.project)}_${clean(s.schoolId)}_${clean(s.schoolName)}" }
     private fun addPending(s:SchoolAssignment,t:String,name:String,mime:String,uri:String) {
         val a=JSONArray(prefs.getString("pending_files","[]"))
         a.put(JSONObject().put("school_id",s.schoolId).put("school_name",s.schoolName).put("project",s.project)
@@ -217,8 +217,8 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
         when(tab) {
             "Overview" -> LazyColumn(Modifier.weight(1f).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                 item{Text("Admin Control Center",color=Ink,fontSize=21.sp,fontWeight=FontWeight.Bold)}
-                item{Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){Metric("Active Personnel",metrics.optInt("personnel").toString(),Modifier.weight(1f));Metric("Assigned Schools",metrics.optInt("schools").toString(),Modifier.weight(1f))}}
-                item{Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){Metric("Active Assignments",metrics.optInt("assignments").toString(),Modifier.weight(1f));Metric("Drive Files",metrics.optInt("uploaded").toString(),Modifier.weight(1f))}}
+                item{Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){Metric("Active Personnel",metrics.optInt("personnel").toString(),Modifier.weight(1f));Metric("Active Lots",metrics.optInt("lots").toString(),Modifier.weight(1f))}}
+                item{Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){Metric("Assigned Schools",metrics.optInt("schools").toString(),Modifier.weight(1f));Metric("Drive Files",metrics.optInt("uploaded").toString(),Modifier.weight(1f))}}
                 item{Heading("Personnel")}
                 items(people.filter{it.role!="admin"}){PersonRow(it)}
                 if(notice.isNotBlank())item{Text(notice,color=Red,fontSize=12.sp)}
@@ -274,9 +274,9 @@ private fun PersonnelPanel(
 ) {
     var search by remember{mutableStateOf("")};var filter by remember{mutableStateOf("All Schools")};var message by remember{mutableStateOf("")}
     val canPhoto=p.role=="coverage"||p.role=="field";val canScan=p.role=="scanner"||p.role=="field"
-    val schools=assignments.filter{(canPhoto&&it.type=="coverage")||(canScan&&it.type=="scanner")}.distinctBy{it.schoolCatalogId}
-    val shown=schools.filter{s->(search.isBlank()||listOf(s.project,s.lot,s.schoolId,s.schoolName,s.region,s.division).any{it.contains(search,true)})&&when(filter){"Incomplete"->!isDone(s,"PACKAGE / ITEM")&& !isDone(s,"DR");"Submitted"->isDone(s,"PACKAGE / ITEM")||isDone(s,"DR");else->true}}
-    val tasks=buildList{if(canPhoto)addAll(listOf("PACKAGE / ITEM","RECEIVING PERSONNEL","DELIVERY SIGNAGE"));if(canScan)addAll(listOf("DR","IAR","ITR","CCD","SN","ID","MEMO","AUTHO"))}
+    val schools=assignments.filter{(p.role=="field")||(canPhoto&&it.type=="coverage")||(canScan&&it.type=="scanner")}.distinctBy{it.schoolCatalogId}
+    val shown=schools.filter{s->(search.isBlank()||listOf(s.project,s.lot,s.schoolId,s.schoolName,s.region,s.division).any{it.contains(search,true)})&&when(filter){"Incomplete"->!isDone(s,"Package/Item")&&!isDone(s,"Delivery Receipt (DR)");"Submitted"->isDone(s,"Package/Item")||isDone(s,"Delivery Receipt (DR)");else->true}}
+    val tasks=buildList{if(canPhoto)addAll(listOf("Package/Item","Receiving Personnel","Delivery Signage"));if(canScan)addAll(listOf("Delivery Receipt (DR)","Inspection and Acceptance Report (IAR)","Inventory Transfer Report (ITR)","Certificate of Complete Delivery (CCD)","Others"))}
     Column(Modifier.fillMaxSize().background(Canvas)) {
         Column(Modifier.fillMaxWidth().background(DeepNavy,RoundedCornerShape(bottomStart=24.dp,bottomEnd=24.dp)).padding(17.dp)){
             Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("FIELD OPERATIONS",color=Color(0xFFB9CBE5),fontSize=10.sp,fontWeight=FontWeight.Bold);Text("Welcome, ${p.displayName}",color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold);Text("Tasks Summary, View Assigned Schools, Capture and Upload Assigned Tasks",color=Color(0xFFD7E2F2),fontSize=10.sp)};IconButton(onClick=onSignOut){Icon(Icons.Default.Logout,"Sign Out",tint=Color.White)}}
@@ -289,7 +289,7 @@ private fun PersonnelPanel(
                 Row(Modifier.fillMaxWidth().padding(horizontal=14.dp).background(Color.White,RoundedCornerShape(12.dp)).padding(12.dp),verticalAlignment=Alignment.CenterVertically){Text("Evidence Checklist",fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));Text("$completed of ${tasks.size} Completed",color=Navy,fontWeight=FontWeight.Bold,fontSize=11.sp)}
                 LazyColumn(Modifier.weight(1f).padding(12.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
                     items(tasks){task->
-                        val photo=task.startsWith("PACKAGE")||task=="RECEIVING PERSONNEL"||task=="DELIVERY SIGNAGE"
+                        val photo=task=="Package/Item"||task=="Receiving Personnel"||task=="Delivery Signage"
                         val complete=isDone(selected,task)
                         Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(14.dp)).padding(12.dp)){
                             Row(verticalAlignment=Alignment.CenterVertically){Text(task,fontWeight=FontWeight.Black,color=Ink,modifier=Modifier.weight(1f));Icon(Icons.Default.Info,"Instructions",tint=Muted)}
