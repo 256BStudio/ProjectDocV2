@@ -135,11 +135,11 @@ class MainActivity : ComponentActivity() {
                 ProjectDocApp(prefs, resumeCounter=resumeCounter, onConnectDrive={connectDrive()}, driveAccount=prefs.getString("drive_account","").orEmpty(),
                     onCamera = { cb -> photoResult=cb; camera.launch(Intent(this,PhotoCaptureActivity::class.java)) },
                     onGallery = { cb -> galleryResult=cb; gallery.launch("image/*") },
-                    onScanner = { mode,limit,cb ->
+                    onScanner = { mode,limit,paperSize,cb ->
                         pdfResult=cb
                         if (mode.equals("Manual", ignoreCase = true)) {
                             manualScanner.launch(Intent(this, ManualDocumentCaptureActivity::class.java)
-                                .putExtra("page_limit", limit).putExtra("paper_size", "A4"))
+                                .putExtra("page_limit", limit).putExtra("paper_size", paperSize))
                         } else {
                             val options=GmsDocumentScannerOptions.Builder().setGalleryImportAllowed(true).setPageLimit(limit)
                                 .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
@@ -252,7 +252,7 @@ class MainActivity : ComponentActivity() {
         val resizedPdf=File(cacheDir,"projectdoc_${System.currentTimeMillis()}.pdf")
         val pfd=if(src.scheme=="file") android.os.ParcelFileDescriptor.open(File(src.path ?: error("Missing PDF path")),android.os.ParcelFileDescriptor.MODE_READ_ONLY) else contentResolver.openFileDescriptor(src,"r") ?: error("Cannot open scanned PDF")
         val renderer=PdfRenderer(pfd)
-        val dimensions=when(paperSize) { "Letter"->612 to 792; "Legal"->612 to 1008; else->595 to 842 }
+        val dimensions=when(paperSize) { "Letter"->612 to 792; "8.5 x 14","Legal"->612 to 1008; else->595 to 842 }
         val normalized=PdfDocument()
         try {
             FileOutputStream(resizedPdf).use { output ->
@@ -326,7 +326,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun ProjectDocApp(
     prefs:android.content.SharedPreferences, resumeCounter:Int, onConnectDrive:()->Unit, driveAccount:String,
-    onCamera:(((String)->Unit)->Unit), onGallery:(((Uri)->Unit)->Unit), onScanner:((String,Int,(Uri)->Unit)->Unit),
+    onCamera:(((String)->Unit)->Unit), onGallery:(((Uri)->Unit)->Unit), onScanner:((String,Int,String,(Uri)->Unit)->Unit),
     savePhoto:(String,SchoolAssignment,String)->String, saveImage:(Uri,SchoolAssignment,String)->String, savePdf:(Uri,SchoolAssignment,String,String)->String, removeSubmission:(SchoolAssignment,String)->Boolean
 ) {
     var profile by remember { mutableStateOf(SupabaseApi.parseProfile(prefs.getString("profile",null).orEmpty())) }
@@ -727,7 +727,7 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
 private fun PersonnelPanel(
     p:DocProfile,assignments:List<SchoolAssignment>,online:Boolean,pending:Int,pendingJson:String,uploadedCount:Int,driveAccount:String,onConnectDrive:()->Unit,tab:String,setTab:(String)->Unit,
     selected:SchoolAssignment?,select:(SchoolAssignment)->Unit,onSignOut:()->Unit,
-    onCamera:(((String)->Unit)->Unit),onGallery:(((Uri)->Unit)->Unit),onScanner:((String,Int,(Uri)->Unit)->Unit),
+    onCamera:(((String)->Unit)->Unit),onGallery:(((Uri)->Unit)->Unit),onScanner:((String,Int,String,(Uri)->Unit)->Unit),
     savePhoto:(String,SchoolAssignment,String)->String,saveImage:(Uri,SchoolAssignment,String)->String,savePdf:(Uri,SchoolAssignment,String,String)->String,removeSubmission:(SchoolAssignment,String)->Boolean,
     isDone:(SchoolAssignment,String)->Boolean,submissionState:(SchoolAssignment,String)->String,submissionFileName:(SchoolAssignment,String)->String,onSaved:(SchoolAssignment,String)->Unit
 ) {
@@ -814,7 +814,7 @@ private fun PersonnelPanel(
                                 }
                                 Text("PDF Paper Size",fontSize=10.sp,fontWeight=FontWeight.Bold,color=Ink)
                                 Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
-                                    listOf("A4","Letter","Legal").forEach { size -> FilterChip(paperSize==size,{paperSize=size},{Text(size,fontSize=9.sp)}) }
+                                    listOf("A4","Letter","8.5 x 14").forEach { size -> FilterChip(paperSize==size,{paperSize=size},{Text(size,fontSize=9.sp)}) }
                                 }
                             }
                             if(task=="Others") {
@@ -837,7 +837,7 @@ private fun PersonnelPanel(
                                 Button(onClick={
                                     val taskSchool=assignments.firstOrNull{it.schoolCatalogId==selected.schoolCatalogId && it.type==if(photo)"coverage" else "scanner"} ?: selected
                                     if(photo) onCamera{b->runCatching{savePhoto(b,taskSchool,task)}.onSuccess{onSaved(selected,task);message="Saved locally: $it"}.onFailure{message=it.message.orEmpty()}}
-                                    else onScanner(scannerMode,pageLimit){u->
+                                    else onScanner(scannerMode,pageLimit,paperSize){u->
                                         val documentName=if(task=="Others") "Others|" + (if(otherType=="Custom Task") customOther.ifBlank{"Custom Task"} else otherType) else task
                                         runCatching{savePdf(u,taskSchool,documentName,paperSize)}.onSuccess{onSaved(selected,task);message="Saved locally: $it"}.onFailure{message=it.message.orEmpty()}
                                     }
