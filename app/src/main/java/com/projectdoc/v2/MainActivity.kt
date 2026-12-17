@@ -422,6 +422,7 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
                 item{Text("Admin Control Center",color=Ink,fontSize=21.sp,fontWeight=FontWeight.Bold)}
                 item{Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){Metric("Active Personnel",metrics.optInt("personnel").toString(),Modifier.weight(1f));Metric("Active Lots",metrics.optInt("lots").toString(),Modifier.weight(1f))}}
                 item{Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){Metric("Assigned Schools",metrics.optInt("schools").toString(),Modifier.weight(1f));Metric("Drive Files",metrics.optInt("uploaded").toString(),Modifier.weight(1f))}}
+                item{Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){Metric("Pending Review",metrics.optInt("pending_review").toString(),Modifier.weight(1f));Metric("Failed Uploads",metrics.optInt("failed").toString(),Modifier.weight(1f))}}
                 item{Heading("Personnel")}
                 items(people.filter{it.role!="admin"}){PersonRow(it)}
                 if(notice.isNotBlank())item{Text(notice,color=Red,fontSize=12.sp)}
@@ -509,8 +510,8 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
                         Text("Review Status: ${file.reviewStatus}",color=if(file.reviewStatus=="Approved")Green else if(file.reviewStatus=="Needs Revision")Red else Navy,fontWeight=FontWeight.Bold,fontSize=11.sp)
                         Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                             OutlinedButton(onClick={if(file.driveUrl.isNotBlank()) runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(file.driveUrl)))}.onFailure{setNotice("Unable to open Drive file.")} },enabled=file.driveUrl.isNotBlank(),modifier=Modifier.weight(1f)){Text("View File",fontSize=10.sp)}
-                            OutlinedButton(onClick={scope.launch{runCatching{SupabaseApi.reviewFile(token,file.id,"Approved")}.onSuccess{files=SupabaseApi.adminFiles(token);setNotice("File approved.")}.onFailure{setNotice(it.message.orEmpty())}}},modifier=Modifier.weight(1f)){Text("Approve",fontSize=10.sp)}
-                            OutlinedButton(onClick={scope.launch{runCatching{SupabaseApi.reviewFile(token,file.id,"Needs Revision")}.onSuccess{files=SupabaseApi.adminFiles(token);setNotice("Marked for revision.")}.onFailure{setNotice(it.message.orEmpty())}}},modifier=Modifier.weight(1f)){Text("Needs Revision",fontSize=9.sp)}
+                            OutlinedButton(onClick={scope.launch{runCatching{SupabaseApi.reviewFile(token,file.id,"Approved")}.onSuccess{files=SupabaseApi.adminFiles(token);metrics=SupabaseApi.adminOverview(token);setNotice("File approved.")}.onFailure{setNotice(it.message.orEmpty())}}},modifier=Modifier.weight(1f)){Text("Approve",fontSize=10.sp)}
+                            OutlinedButton(onClick={scope.launch{runCatching{SupabaseApi.reviewFile(token,file.id,"Needs Revision")}.onSuccess{files=SupabaseApi.adminFiles(token);metrics=SupabaseApi.adminOverview(token);setNotice("Marked for revision.")}.onFailure{setNotice(it.message.orEmpty())}}},modifier=Modifier.weight(1f)){Text("Needs Revision",fontSize=9.sp)}
                         }
                     }
                 }
