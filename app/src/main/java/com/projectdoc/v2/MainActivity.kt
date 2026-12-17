@@ -212,6 +212,52 @@ class MainActivity : ComponentActivity() {
         if(removed && deleteQueue.length()>0) scheduleDriveSync()
         removed
     }
+    private fun removePendingFile(s:SchoolAssignment,task:String,fileName:String):Boolean = synchronized(ProjectDocQueueLock.lock) {
+        val pendingOld=JSONArray(prefs.getString("pending_files","[]"))
+        val pendingKept=JSONArray()
+        val completedOld=JSONArray(prefs.getString("completed_files","[]"))
+        val completedKept=JSONArray()
+        val deleteQueue=JSONArray(prefs.getString("delete_queue","[]"))
+        var removed=false
+        fun deleteLocal(raw:String) {
+            runCatching {
+                if(raw.startsWith("content://")) contentResolver.delete(Uri.parse(raw),null,null)
+                else File(raw).delete()
+            }
+        }
+        fun queueRemote(row:JSONObject) {
+            val driveId=row.optString("drive_file_id")
+            val submissionId=row.optString("submission_id")
+            if(driveId.isNotBlank()) {
+                val key="$driveId|$submissionId"
+                val exists=(0 until deleteQueue.length()).any { i ->
+                    val queued=deleteQueue.getJSONObject(i)
+                    "${queued.optString("drive_file_id")}|${queued.optString("submission_id")}"==key
+                }
+                if(!exists) deleteQueue.put(JSONObject().put("drive_file_id",driveId).put("submission_id",submissionId))
+            }
+        }
+        fun matches(row:JSONObject):Boolean =
+            row.optLong("school_catalog_id")==s.schoolCatalogId &&
+            row.optString("task")==task &&
+            row.optString("file_name")==fileName
+        for(i in 0 until pendingOld.length()) {
+            val row=pendingOld.optJSONObject(i) ?: continue
+            if(matches(row)) { deleteLocal(row.optString("local_uri")); queueRemote(row); removed=true }
+            else pendingKept.put(row)
+        }
+        for(i in 0 until completedOld.length()) {
+            val row=completedOld.optJSONObject(i) ?: continue
+            if(matches(row)) { deleteLocal(row.optString("local_uri")); queueRemote(row); removed=true }
+            else completedKept.put(row)
+        }
+        prefs.edit().putString("pending_files",pendingKept.toString())
+            .putString("completed_files",completedKept.toString())
+            .putString("delete_queue",deleteQueue.toString()).apply()
+        if(removed && deleteQueue.length()>0) scheduleDriveSync()
+        removed
+    }
+
     private fun storePhoto(path:String,s:SchoolAssignment,t:String):String {
         val source=File(path)
         if(!source.exists()) error("Captured photo is missing.")
@@ -886,6 +932,17 @@ class MainActivity : ComponentActivity() {
                         .addOnSuccessListener { scanner.launch(IntentSenderRequest.Builder(it).build()) }
                         .addOnFailureListener { error -> webMessage("Scanner could not start: ${error.localizedMessage ?: "Please try again."}") }
                 }
+            }
+        }
+
+        @JavascriptInterface fun removeOtherFile(catalogId: String,fileName: String) {
+            val id=catalogId.toLongOrNull() ?: return
+            val assignment=webAssignments.firstOrNull { it.schoolCatalogId==id && it.type.equals("scanner",true) }
+            if(assignment==null) { webMessage("No Scanner assignment found for this school."); return }
+            lifecycleScope.launch {
+                val removed=removePendingFile(assignment,"Others",fileName)
+                refreshWebData()
+                webMessage(if(removed) "Other document removed." else "File not found.")
             }
         }
 
