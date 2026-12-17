@@ -181,7 +181,7 @@ class MainActivity : ComponentActivity() {
         val values=ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME,name)
             put(MediaStore.Images.Media.MIME_TYPE,"image/jpeg")
-            put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/ProjectDocV2/${clean(s.project)}/${clean(s.schoolId)}_${clean(s.schoolName)}")
+            put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/ProjectDocV2/${clean(s.project)}/${clean(s.lot)}/${clean(s.region)}/${clean(s.division)}/${clean(s.schoolId)}_${clean(s.schoolName)}/PHOTO COVERAGE")
             put(MediaStore.Images.Media.IS_PENDING,1)
         }
         val uri=contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values) ?: error("Cannot create photo")
@@ -214,13 +214,35 @@ class MainActivity : ComponentActivity() {
     private fun storePdf(src:Uri,s:SchoolAssignment,t:String):String {
         val category=t.substringBefore("|")
         val filenameCategory=t.substringAfter("|",category)
-        val dir=File(getExternalFilesDir(android.os.Environment.DIRECTORY_DOCUMENTS),"ProjectDocV2/" + clean(s.project) + "/" + clean(s.schoolId) + "_" + clean(s.schoolName))
-        dir.mkdirs()
         val name=fileBase(s,filenameCategory)+".pdf"
-        val file=File(dir,name)
-        contentResolver.openInputStream(src).use { input -> FileOutputStream(file).use { output -> if(input==null) error("Cannot read scanned PDF"); input.copyTo(output) } }
-        if(file.length()>9_900_000) { file.delete(); error("Scanned PDF exceeds the 9.9 MB limit. Reduce page count or rescan at a lower size.") }
-        addPending(s,category,name,"application/pdf",file.absolutePath)
+        val relativePath="Documents/ProjectDocV2/${clean(s.project)}/${clean(s.lot)}/${clean(s.region)}/${clean(s.division)}/${clean(s.schoolId)}_${clean(s.schoolName)}/SCANNED DOCUMENTS"
+        val values=ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME,name)
+            put(MediaStore.MediaColumns.MIME_TYPE,"application/pdf")
+            if(android.os.Build.VERSION.SDK_INT>=android.os.Build.VERSION_CODES.Q) {
+                put(MediaStore.MediaColumns.RELATIVE_PATH,relativePath)
+                put(MediaStore.MediaColumns.IS_PENDING,1)
+            }
+        }
+        val collection=if(android.os.Build.VERSION.SDK_INT>=android.os.Build.VERSION_CODES.Q)
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI else MediaStore.Files.getContentUri("external")
+        val dest=contentResolver.insert(collection,values) ?: error("Cannot create scanned PDF")
+        try {
+            contentResolver.openInputStream(src).use { input -> contentResolver.openOutputStream(dest).use { output ->
+                if(input==null||output==null) error("Cannot read or save scanned PDF")
+                input.copyTo(output)
+            } }
+            val size=contentResolver.openFileDescriptor(dest,"r")?.use { it.statSize } ?: -1L
+            if(size>9_900_000) error("Scanned PDF exceeds the 9.9 MB limit. Reduce page count or rescan at a lower size.")
+            if(android.os.Build.VERSION.SDK_INT>=android.os.Build.VERSION_CODES.Q) {
+                values.clear(); values.put(MediaStore.MediaColumns.IS_PENDING,0)
+                contentResolver.update(dest,values,null,null)
+            }
+        } catch(error:Exception) {
+            contentResolver.delete(dest,null,null)
+            throw error
+        }
+        addPending(s,category,name,"application/pdf",dest.toString())
         scheduleDriveSync()
         return name
     }
