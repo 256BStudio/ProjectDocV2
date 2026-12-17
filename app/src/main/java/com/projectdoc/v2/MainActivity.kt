@@ -339,7 +339,7 @@ private fun ProjectDocApp(
         }
     }
 
-    LaunchedEffect(profile?.id) {
+    LaunchedEffect(profile?.id,resumeCounter) {
         if(profile!=null) {
             val cached=JSONArray(prefs.getString("cached_assignments","[]"))
             assignments=buildList { for(i in 0 until cached.length()) { val o=cached.getJSONObject(i)
