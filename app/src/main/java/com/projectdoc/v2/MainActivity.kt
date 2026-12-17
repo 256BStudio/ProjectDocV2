@@ -3,6 +3,8 @@ package com.projectdoc.v2
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import java.io.ByteArrayOutputStream
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
