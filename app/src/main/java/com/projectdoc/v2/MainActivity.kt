@@ -308,6 +308,26 @@ private fun ProjectDocApp(
                         .put("schoolName",s.schoolName).put("type",s.type))
                 }
                 prefs.edit().putString("cached_assignments",cachedJson.toString()).apply()
+                runCatching { SupabaseApi.submissions(token,p.id) }.onSuccess { remoteRows ->
+                    val remoteIds=remoteRows.map { it.id }.toSet()
+                    val merged=JSONArray()
+                    val oldCompleted=JSONArray(prefs.getString("completed_files","[]"))
+                    for(i in 0 until oldCompleted.length()) {
+                        val old=oldCompleted.getJSONObject(i)
+                        val submissionId=old.optString("submission_id")
+                        if(submissionId.isBlank() || submissionId !in remoteIds) merged.put(old)
+                    }
+                    val remoteDone=mutableSetOf<String>()
+                    remoteRows.filter { it.deletedAt.isBlank() && it.driveFileId.isNotBlank() }.forEach { row ->
+                        merged.put(JSONObject().put("submission_id",row.id).put("assignment_id",row.assignmentId)
+                            .put("school_catalog_id",row.schoolCatalogId).put("task",row.task).put("file_name",row.fileName)
+                            .put("mime_type",row.mimeType).put("local_uri",row.localUri).put("drive_file_id",row.driveFileId)
+                            .put("drive_web_url",row.driveUrl).put("drive_folder_id",row.folderId).put("drive_folder_path",row.folderPath))
+                        if(row.schoolCatalogId>0 && row.task.isNotBlank()) remoteDone += "${row.schoolCatalogId}:${row.task}"
+                    }
+                    prefs.edit().putString("completed_files",merged.toString()).apply()
+                    done=done+remoteDone
+                }
             }.onFailure { online=false; notice="Offline mode: using saved assignments." }
         }
     }
