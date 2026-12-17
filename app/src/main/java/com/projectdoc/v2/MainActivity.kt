@@ -157,7 +157,15 @@ class MainActivity : ComponentActivity() {
         }
         fun queueRemote(row:JSONObject) {
             val driveId=row.optString("drive_file_id")
-            if(driveId.isNotBlank()) deleteQueue.put(JSONObject().put("drive_file_id",driveId).put("submission_id",row.optString("submission_id")))
+            val submissionId=row.optString("submission_id")
+            if(driveId.isNotBlank()) {
+                val key="$driveId|$submissionId"
+                val exists=(0 until deleteQueue.length()).any { i ->
+                    val queued=deleteQueue.getJSONObject(i)
+                    "${queued.optString("drive_file_id")}|${queued.optString("submission_id")}"==key
+                }
+                if(!exists) deleteQueue.put(JSONObject().put("drive_file_id",driveId).put("submission_id",submissionId))
+            }
         }
         for(i in 0 until pendingOld.length()) {
             val row=pendingOld.getJSONObject(i)
