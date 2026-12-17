@@ -21,6 +21,8 @@ import java.net.URLEncoder
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
+object ProjectDocQueueLock { val lock = Any() }
+
 class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     private val http = OkHttpClient.Builder().connectTimeout(25, TimeUnit.SECONDS).readTimeout(90, TimeUnit.SECONDS).build()
     private val jsonType = "application/json; charset=utf-8".toMediaType()
@@ -28,8 +30,10 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         try {
-            val queue = JSONArray(prefs.getString("pending_files", "[]"))
-            val deletes = JSONArray(prefs.getString("delete_queue", "[]"))
+            val queue = synchronized(ProjectDocQueueLock.lock) { JSONArray(prefs.getString("pending_files", "[]")) }
+            val deletes = synchronized(ProjectDocQueueLock.lock) { JSONArray(prefs.getString("delete_queue", "[]")) }
+            val snapshotUris=(0 until queue.length()).map { queue.getJSONObject(it).optString("local_uri") }.toSet()
+            val snapshotDeleteKeys=(0 until deletes.length()).map { deletes.getJSONObject(it).let { row -> "${row.optString("drive_file_id")}|${row.optString("submission_id")}" } }.toSet()
             if (queue.length() == 0 && deletes.length() == 0) return@withContext Result.success()
             val account = GoogleSignIn.getLastSignedInAccount(applicationContext)?.account ?: return@withContext Result.failure()
             val googleToken = GoogleAuthUtil.getToken(applicationContext, account, "oauth2:https://www.googleapis.com/auth/drive")
@@ -51,7 +55,22 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                     remainingDeletes.put(item)
                 }
             }
-            prefs.edit().putString("delete_queue", remainingDeletes.toString()).commit()
+            synchronized(ProjectDocQueueLock.lock) {
+                val current=JSONArray(prefs.getString("delete_queue","[]"))
+                val currentKeys=(0 until current.length()).map { current.getJSONObject(it).let { row -> "${row.optString("drive_file_id")}|${row.optString("submission_id")}" } }.toSet()
+                val merged=JSONArray()
+                for(i in 0 until remainingDeletes.length()) {
+                    val row=remainingDeletes.getJSONObject(i)
+                    val key="${row.optString("drive_file_id")}|${row.optString("submission_id")}"
+                    if(key in currentKeys) merged.put(row)
+                }
+                for(i in 0 until current.length()) {
+                    val row=current.getJSONObject(i)
+                    val key="${row.optString("drive_file_id")}|${row.optString("submission_id")}"
+                    if(key !in snapshotDeleteKeys) merged.put(row)
+                }
+                prefs.edit().putString("delete_queue",merged.toString()).commit()
+            }
 
             val remaining = JSONArray()
             for (i in 0 until queue.length()) {
@@ -85,9 +104,15 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                         if (driveFileId.isBlank()) throw IllegalStateException("Drive did not return a file ID.")
                         item.put("drive_file_id", driveFileId).put("drive_web_url", driveUrl)
                             .put("drive_folder_id", folderId).put("drive_folder_path", folderPath)
-                        val checkpoint = JSONArray()
-                        for (j in 0 until queue.length()) checkpoint.put(if (j == i) item else queue.getJSONObject(j))
-                        prefs.edit().putString("pending_files", checkpoint.toString()).commit()
+                        synchronized(ProjectDocQueueLock.lock) {
+                            val latest=JSONArray(prefs.getString("pending_files","[]"))
+                            val checkpoint=JSONArray()
+                            for(j in 0 until latest.length()) {
+                                val current=latest.getJSONObject(j)
+                                checkpoint.put(if(current.optString("local_uri")==localUri) item else current)
+                            }
+                            prefs.edit().putString("pending_files",checkpoint.toString()).commit()
+                        }
                     }
 
                     val submission = JSONObject()
@@ -108,7 +133,20 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                     remaining.put(item)
                 }
             }
-            prefs.edit().putString("pending_files", remaining.toString()).commit()
+            synchronized(ProjectDocQueueLock.lock) {
+                val latest=JSONArray(prefs.getString("pending_files","[]"))
+                val latestUris=(0 until latest.length()).map { latest.getJSONObject(it).optString("local_uri") }.toSet()
+                val merged=JSONArray()
+                for(i in 0 until remaining.length()) {
+                    val row=remaining.getJSONObject(i)
+                    if(row.optString("local_uri") in latestUris) merged.put(row)
+                }
+                for(i in 0 until latest.length()) {
+                    val row=latest.getJSONObject(i)
+                    if(row.optString("local_uri") !in snapshotUris) merged.put(row)
+                }
+                prefs.edit().putString("pending_files",merged.toString()).commit()
+            }
             if (failed || remaining.length() > 0 || remainingDeletes.length() > 0) Result.retry() else Result.success()
         } catch (_: UserRecoverableAuthException) {
             Result.failure()
@@ -133,17 +171,19 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
     }
 
     private fun saveCompleted(item: JSONObject, submissionId: String, fileId: String, webUrl: String, folderId: String, folderPath: String) {
-        val all = JSONArray(prefs.getString("completed_files", "[]"))
-        val record = JSONObject(item.toString()).put("submission_id", submissionId).put("drive_file_id", fileId)
-            .put("drive_web_url", webUrl).put("drive_folder_id", folderId).put("drive_folder_path", folderPath)
-        var replaced = false
-        val next = JSONArray()
-        for (i in 0 until all.length()) {
-            val old = all.getJSONObject(i)
-            if (old.optString("drive_file_id") == fileId) { next.put(record); replaced = true } else next.put(old)
+        synchronized(ProjectDocQueueLock.lock) {
+            val all = JSONArray(prefs.getString("completed_files", "[]"))
+            val record = JSONObject(item.toString()).put("submission_id", submissionId).put("drive_file_id", fileId)
+                .put("drive_web_url", webUrl).put("drive_folder_id", folderId).put("drive_folder_path", folderPath)
+            var replaced = false
+            val next = JSONArray()
+            for (i in 0 until all.length()) {
+                val old = all.getJSONObject(i)
+                if (old.optString("drive_file_id") == fileId) { next.put(record); replaced = true } else next.put(old)
+            }
+            if (!replaced) next.put(record)
+            prefs.edit().putString("completed_files", next.toString()).commit()
         }
-        if (!replaced) next.put(record)
-        prefs.edit().putString("completed_files", next.toString()).commit()
     }
 
     private fun findOrCreateFolder(parentId: String, name: String, token: String): String {
