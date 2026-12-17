@@ -171,7 +171,11 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                 }
                 prefs.edit().putString("pending_files",merged.toString()).commit()
             }
-            if (failed || remaining.length() > 0 || remainingDeletes.length() > 0) Result.retry() else Result.success()
+            val moreWork=synchronized(ProjectDocQueueLock.lock) {
+                JSONArray(prefs.getString("pending_files","[]")).length()>0 ||
+                    JSONArray(prefs.getString("delete_queue","[]")).length()>0
+            }
+            if (failed || remaining.length() > 0 || remainingDeletes.length() > 0 || moreWork) Result.retry() else Result.success()
         } catch (_: UserRecoverableAuthException) {
             Result.failure()
         } catch (_: Exception) {
