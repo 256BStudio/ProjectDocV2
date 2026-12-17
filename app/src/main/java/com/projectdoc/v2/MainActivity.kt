@@ -81,10 +81,14 @@ class MainActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("projectdoc_v2", Context.MODE_PRIVATE) }
     private var resumeCounter by mutableIntStateOf(0)
     private var photoResult: ((String) -> Unit)? = null
+    private var photoGalleryResult: ((Uri) -> Unit)? = null
     private var galleryResult: ((Uri) -> Unit)? = null
     private var pdfResult: ((Uri) -> Unit)? = null
     private val camera = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if(result.resultCode==RESULT_OK) result.data?.getStringExtra("photo_path")?.let { photoResult?.invoke(it) }
+        if(result.resultCode==RESULT_OK) {
+            result.data?.getStringExtra("photo_path")?.let { photoResult?.invoke(it) }
+            result.data?.getStringExtra("gallery_uri")?.let { photoGalleryResult?.invoke(Uri.parse(it)) }
+        }
     }
     private val gallery = registerForActivityResult(ActivityResultContracts.GetContent()) { it?.let { u -> galleryResult?.invoke(u) } }
     private val manualScanner = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -133,7 +137,7 @@ class MainActivity : ComponentActivity() {
             val projectDocPalette = wallpaperPalette.copy(primary=Navy,onPrimary=Color.White,error=Red,background=Canvas,surface=Color.White,onSurface=Ink,onBackground=Ink)
             MaterialTheme(colorScheme = projectDocPalette) {
                 ProjectDocApp(prefs, resumeCounter=resumeCounter, onConnectDrive={connectDrive()}, driveAccount=prefs.getString("drive_account","").orEmpty(),
-                    onCamera = { cb -> photoResult=cb; camera.launch(Intent(this,PhotoCaptureActivity::class.java)) },
+                    onCamera = { photoCb,galleryCb -> photoResult=photoCb; photoGalleryResult=galleryCb; camera.launch(Intent(this,PhotoCaptureActivity::class.java)) },
                     onGallery = { cb -> galleryResult=cb; gallery.launch("image/*") },
                     onScanner = { mode,limit,paperSize,cb ->
                         pdfResult=cb
@@ -326,7 +330,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun ProjectDocApp(
     prefs:android.content.SharedPreferences, resumeCounter:Int, onConnectDrive:()->Unit, driveAccount:String,
-    onCamera:(((String)->Unit)->Unit), onGallery:(((Uri)->Unit)->Unit), onScanner:((String,Int,String,(Uri)->Unit)->Unit),
+    onCamera:(((String)->Unit,(Uri)->Unit)->Unit), onGallery:(((Uri)->Unit)->Unit), onScanner:((String,Int,String,(Uri)->Unit)->Unit),
     savePhoto:(String,SchoolAssignment,String)->String, saveImage:(Uri,SchoolAssignment,String)->String, savePdf:(Uri,SchoolAssignment,String,String)->String, removeSubmission:(SchoolAssignment,String)->Boolean
 ) {
     var profile by remember { mutableStateOf(SupabaseApi.parseProfile(prefs.getString("profile",null).orEmpty())) }
@@ -755,7 +759,7 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
 private fun PersonnelPanel(
     p:DocProfile,assignments:List<SchoolAssignment>,online:Boolean,pending:Int,pendingJson:String,uploadedCount:Int,driveAccount:String,onConnectDrive:()->Unit,tab:String,setTab:(String)->Unit,
     selected:SchoolAssignment?,select:(SchoolAssignment)->Unit,onSignOut:()->Unit,
-    onCamera:(((String)->Unit)->Unit),onGallery:(((Uri)->Unit)->Unit),onScanner:((String,Int,String,(Uri)->Unit)->Unit),
+    onCamera:(((String)->Unit,(Uri)->Unit)->Unit),onGallery:(((Uri)->Unit)->Unit),onScanner:((String,Int,String,(Uri)->Unit)->Unit),
     savePhoto:(String,SchoolAssignment,String)->String,saveImage:(Uri,SchoolAssignment,String)->String,savePdf:(Uri,SchoolAssignment,String,String)->String,removeSubmission:(SchoolAssignment,String)->Boolean,
     isDone:(SchoolAssignment,String)->Boolean,submissionState:(SchoolAssignment,String)->String,submissionFileName:(SchoolAssignment,String)->String,onSaved:(SchoolAssignment,String)->Unit
 ) {
@@ -865,13 +869,12 @@ private fun PersonnelPanel(
                             Text("File Name: ${fileName.ifBlank{"—"}}",fontSize=10.sp,color=Muted)
                             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
                                 OutlinedButton(onClick={if(removeSubmission(selected,task))message="Local submission removed." else message="No local file found."},enabled=complete,modifier=Modifier.weight(1f)){Text("Remove Submission",fontSize=9.sp)}
-                                if(photo) OutlinedButton(onClick={
-                                    val taskSchool=assignments.firstOrNull{it.schoolCatalogId==selected.schoolCatalogId && it.type=="coverage"} ?: selected
-                                    onGallery{uri->runCatching{saveImage(uri,taskSchool,task)}.onSuccess{onSaved(selected,task);message="Saved locally: $it"}.onFailure{message=it.message.orEmpty()}}
-                                },modifier=Modifier.weight(1f)){Text("Gallery",fontSize=10.sp)} else Spacer(Modifier.weight(1f))
                                 Button(onClick={
                                     val taskSchool=assignments.firstOrNull{it.schoolCatalogId==selected.schoolCatalogId && it.type==if(photo)"coverage" else "scanner"} ?: selected
-                                    if(photo) onCamera{b->runCatching{savePhoto(b,taskSchool,task)}.onSuccess{onSaved(selected,task);message="Saved locally: $it"}.onFailure{message=it.message.orEmpty()}}
+                                    if(photo) onCamera(
+                                        { b -> runCatching{savePhoto(b,taskSchool,task)}.onSuccess{onSaved(selected,task);message="Saved locally: $it"}.onFailure{message=it.message.orEmpty()} },
+                                        { uri -> runCatching{saveImage(uri,taskSchool,task)}.onSuccess{onSaved(selected,task);message="Saved locally: $it"}.onFailure{message=it.message.orEmpty()} }
+                                    )
                                     else onScanner(scannerMode,pageLimit,paperSize){u->
                                         val documentName=if(task=="Others") "Others|" + (if(otherType=="Custom Task") customOther.ifBlank{"Custom Task"} else otherType) else task
                                         runCatching{savePdf(u,taskSchool,documentName,paperSize)}.onSuccess{onSaved(selected,task);message="Saved locally: $it"}.onFailure{message=it.message.orEmpty()}
