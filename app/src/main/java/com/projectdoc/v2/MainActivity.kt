@@ -201,11 +201,17 @@ class MainActivity : ComponentActivity() {
         addPending(s,t,name,"image/jpeg",dest.toString()); scheduleDriveSync(); return name
     }
     private fun storePdf(src:Uri,s:SchoolAssignment,t:String):String {
-        val dir=File(getExternalFilesDir(android.os.Environment.DIRECTORY_DOCUMENTS),"ProjectDocV2/${clean(s.project)}/${clean(s.schoolId)}_${clean(s.schoolName)}")
-        dir.mkdirs(); val name=fileBase(s,t)+".pdf"; val file=File(dir,name)
+        val category=t.substringBefore("|")
+        val filenameCategory=t.substringAfter("|",category)
+        val dir=File(getExternalFilesDir(android.os.Environment.DIRECTORY_DOCUMENTS),"ProjectDocV2/" + clean(s.project) + "/" + clean(s.schoolId) + "_" + clean(s.schoolName))
+        dir.mkdirs()
+        val name=fileBase(s,filenameCategory)+".pdf"
+        val file=File(dir,name)
         contentResolver.openInputStream(src).use { input -> FileOutputStream(file).use { output -> if(input==null) error("Cannot read scanned PDF"); input.copyTo(output) } }
         if(file.length()>9_900_000) { file.delete(); error("Scanned PDF exceeds the 9.9 MB limit. Reduce page count or rescan at a lower size.") }
-        addPending(s,t,name,"application/pdf",file.absolutePath); scheduleDriveSync(); return name
+        addPending(s,category,name,"application/pdf",file.absolutePath)
+        scheduleDriveSync()
+        return name
     }
 }
 
@@ -462,7 +468,7 @@ private fun PersonnelPanel(
     savePhoto:(String,SchoolAssignment,String)->String,saveImage:(Uri,SchoolAssignment,String)->String,savePdf:(Uri,SchoolAssignment,String)->String,removeSubmission:(SchoolAssignment,String)->Boolean,
     isDone:(SchoolAssignment,String)->Boolean,onSaved:(SchoolAssignment,String)->Unit
 ) {
-    var search by remember{mutableStateOf("")};var filter by remember{mutableStateOf("All Schools")};var message by remember{mutableStateOf("")}
+    var search by remember{mutableStateOf("")};var filter by remember{mutableStateOf("All Schools")};var message by remember{mutableStateOf("")};var otherType by remember{mutableStateOf("SN")};var customOther by remember{mutableStateOf("")}
     val canPhoto=p.role=="coverage"||p.role=="field";val canScan=p.role=="scanner"||p.role=="field"
     val schools=assignments.filter{(p.role=="field")||(canPhoto&&it.type=="coverage")||(canScan&&it.type=="scanner")}.distinctBy{it.schoolCatalogId}
     val tasks=buildList{if(canPhoto)addAll(listOf("Package/Item","Receiving Personnel","Delivery Signage"));if(canScan)addAll(listOf("Delivery Receipt (DR)","Inspection and Acceptance Report (IAR)","Inventory Transfer Report (ITR)","Certificate of Complete Delivery (CCD)","Others"))}
@@ -490,6 +496,13 @@ private fun PersonnelPanel(
                         Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(14.dp)).padding(12.dp)){
                             Row(verticalAlignment=Alignment.CenterVertically){Text(task,fontWeight=FontWeight.Black,color=Ink,modifier=Modifier.weight(1f));Icon(Icons.Default.Info,"Instructions",tint=Muted)}
                             Text(if(photo)"Photo Evidence" else "Multi-page Scanned PDF",fontSize=10.sp,color=Muted)
+                            if(task=="Others") {
+                                Text("Other Document Type",fontSize=10.sp,fontWeight=FontWeight.Bold,color=Ink)
+                                Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                                    listOf("SN","ID","Memo","Autho","Custom Task").forEach { value -> FilterChip(otherType==value,{otherType=value},{Text(value,fontSize=9.sp)}) }
+                                }
+                                if(otherType=="Custom Task") OutlinedTextField(customOther,{customOther=it},Modifier.fillMaxWidth(),label={Text("Custom Task Name")},singleLine=true)
+                            }
                             Text(if(complete)"Status: Submitted Locally" else "Status: Incomplete",color=if(complete)Green else Red,fontWeight=FontWeight.Bold,fontSize=11.sp)
                             Text("File Name: ${if(complete)"Saved to phone upload queue" else "—"}",fontSize=10.sp,color=Muted)
                             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
@@ -503,7 +516,10 @@ private fun PersonnelPanel(
                                     if(complete && task!="Others") removeSubmission(selected,task)
                                     val taskSchool=assignments.firstOrNull{it.schoolCatalogId==selected.schoolCatalogId && it.type==if(photo)"coverage" else "scanner"} ?: selected
                                     if(photo) onCamera{b->runCatching{savePhoto(b,taskSchool,task)}.onSuccess{onSaved(selected,task);message="Saved locally: $it"}.onFailure{message=it.message.orEmpty()}}
-                                    else onScanner{u->runCatching{savePdf(u,taskSchool,task)}.onSuccess{onSaved(selected,task);message="Saved locally: $it"}.onFailure{message=it.message.orEmpty()}}
+                                    else onScanner{u->
+                                        val documentName=if(task=="Others") "Others|" + (if(otherType=="Custom Task") customOther.ifBlank{"Custom Task"} else otherType) else task
+                                        runCatching{savePdf(u,taskSchool,documentName)}.onSuccess{onSaved(selected,task);message="Saved locally: $it"}.onFailure{message=it.message.orEmpty()}
+                                    }
                                 },modifier=Modifier.weight(1f)){Text(if(complete && task!="Others")"Retake" else if(task=="Others")"Add File" else "Capture",fontSize=10.sp)}
                             }
                         }
