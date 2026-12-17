@@ -105,6 +105,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WorkManager.getInstance(this).getWorkInfosForUniqueWorkLiveData("projectdoc-drive-sync").observe(this) { resumeCounter++ }
         window.statusBarColor = android.graphics.Color.rgb(241,244,249)
         window.navigationBarColor = android.graphics.Color.rgb(241,244,249)
         window.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
@@ -322,6 +323,24 @@ private fun ProjectDocApp(
         onSignOut={prefs.edit().remove("profile").remove("access_token").remove("refresh_token").remove("cached_assignments").apply();profile=null;token="";assignments=emptyList()},
         onCamera=onCamera,onGallery=onGallery,onScanner=onScanner,savePhoto=savePhoto,saveImage=saveImage,savePdf=savePdf,removeSubmission={ school,task -> val removed=removeSubmission(school,task); if(removed) done=done-"${school.schoolCatalogId}:$task"; pending=JSONArray(prefs.getString("pending_files","[]")).length(); removed },
         isDone={ school,task -> "${school.schoolCatalogId}:$task" in done },
+        submissionState={ school,task ->
+            val completed=JSONArray(prefs.getString("completed_files","[]"))
+            val queued=JSONArray(prefs.getString("pending_files","[]"))
+            fun containsTask(rows:JSONArray):Boolean=(0 until rows.length()).any { i -> rows.optJSONObject(i)?.let { it.optLong("school_catalog_id")==school.schoolCatalogId && it.optString("task")==task }==true }
+            when { containsTask(completed)->"Uploaded to Google Drive"; containsTask(queued)->"Saved on This Phone • Waiting to Sync"; else->"Not Yet Submitted" }
+        },
+        submissionFileName={ school,task ->
+            var name=""
+            for(key in listOf("completed_files","pending_files")) {
+                val rows=JSONArray(prefs.getString(key,"[]"))
+                for(i in 0 until rows.length()) {
+                    val row=rows.optJSONObject(i) ?: continue
+                    if(row.optLong("school_catalog_id")==school.schoolCatalogId && row.optString("task")==task) { name=row.optString("file_name"); break }
+                }
+                if(name.isNotBlank()) break
+            }
+            name
+        },
         onSaved={ school,task -> done=done+"${school.schoolCatalogId}:$task"; pending=JSONArray(prefs.getString("pending_files","[]")).length() })
 }
 
@@ -361,13 +380,13 @@ private fun LoginScreen(u:String,onU:(String)->Unit,p:String,onP:(String)->Unit,
 
 @Composable
 private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTab:(String)->Unit,notice:String,setNotice:(String)->Unit,scope:CoroutineScope,signOut:()->Unit) {
-    var metrics by remember { mutableStateOf(JSONObject()) }; var people by remember { mutableStateOf(emptyList<DocProfile>()) }; var files by remember { mutableStateOf(emptyList<AdminFile>()) }; var fileSearch by remember { mutableStateOf("") }
+    var metrics by remember { mutableStateOf(JSONObject()) }; var people by remember { mutableStateOf(emptyList<DocProfile>()) }; var files by remember { mutableStateOf(emptyList<AdminFile>()) }; var activeAssignments by remember { mutableStateOf(emptyList<AdminAssignment>()) }; var assignmentSearch by remember { mutableStateOf("") }; var fileSearch by remember { mutableStateOf("") }
     val context=LocalContext.current
     var fullName by remember { mutableStateOf("") }; var username by remember { mutableStateOf("") }; var password by remember { mutableStateOf("") }; var role by remember { mutableStateOf("coverage") }; var editingId by remember { mutableStateOf("") }; var editUsername by remember { mutableStateOf("") }; var editPassword by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }; var project by remember { mutableStateOf("") }; var lot by remember { mutableStateOf("") }; var region by remember { mutableStateOf("") }; var division by remember { mutableStateOf("") }; var schoolSearch by remember { mutableStateOf("") }
     var schools by remember { mutableStateOf(emptyList<SchoolOption>()) }; var pickedSchools by remember { mutableStateOf(setOf<Long>()) }; var pickedPeople by remember { mutableStateOf(setOf<String>()) }
     val tabs=listOf("Overview","Assign Projects","Accounts","Files")
-    LaunchedEffect(Unit) { runCatching { SupabaseApi.adminOverview(token) }.onSuccess{metrics=it}.onFailure{setNotice(it.message.orEmpty())}; runCatching{SupabaseApi.personnel(token)}.onSuccess{people=it}.onFailure{setNotice(it.message.orEmpty())}; runCatching{SupabaseApi.adminFiles(token)}.onSuccess{files=it}.onFailure{setNotice(it.message.orEmpty())} }
+    LaunchedEffect(Unit) { runCatching { SupabaseApi.adminOverview(token) }.onSuccess{metrics=it}.onFailure{setNotice(it.message.orEmpty())}; runCatching{SupabaseApi.personnel(token)}.onSuccess{people=it}.onFailure{setNotice(it.message.orEmpty())}; runCatching{SupabaseApi.adminFiles(token)}.onSuccess{files=it}.onFailure{setNotice(it.message.orEmpty())}; runCatching{SupabaseApi.adminAssignments(token)}.onSuccess{activeAssignments=it}.onFailure{setNotice(it.message.orEmpty())} }
     Column(Modifier.fillMaxSize().background(Canvas)) {
         Column(Modifier.fillMaxWidth().background(DeepNavy,RoundedCornerShape(bottomStart=24.dp,bottomEnd=24.dp)).padding(18.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
@@ -433,7 +452,19 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
                     Checkbox(person.id in pickedPeople,{v->pickedPeople=if(v)pickedPeople+person.id else pickedPeople-person.id})
                     Column{Text(person.displayName,fontWeight=FontWeight.Bold);Text("@${person.username} • ${person.role}",fontSize=10.sp,color=Muted)}
                 }}
-                item{Button(onClick={scope.launch{runCatching{SupabaseApi.adminAction(token,JSONObject().put("action","assign_schools").put("profile_ids",JSONArray(pickedPeople)).put("school_catalog_ids",JSONArray(pickedSchools)))}.onSuccess{setNotice("Assignments saved.");pickedPeople=emptySet();pickedSchools=emptySet()}.onFailure{setNotice(it.message.orEmpty())}}},enabled=pickedSchools.isNotEmpty()&&pickedPeople.isNotEmpty(),modifier=Modifier.fillMaxWidth()){Text("Assign Selected Schools")}}
+                item{Button(onClick={scope.launch{runCatching{SupabaseApi.adminAction(token,JSONObject().put("action","assign_schools").put("profile_ids",JSONArray(pickedPeople)).put("school_catalog_ids",JSONArray(pickedSchools)))}.onSuccess{setNotice("Assignments saved.");pickedPeople=emptySet();pickedSchools=emptySet();activeAssignments=SupabaseApi.adminAssignments(token);metrics=SupabaseApi.adminOverview(token)}.onFailure{setNotice(it.message.orEmpty())}}},enabled=pickedSchools.isNotEmpty()&&pickedPeople.isNotEmpty(),modifier=Modifier.fillMaxWidth()){Text("Assign Selected Schools")}}
+                item{Heading("Current Active School Assignments")}
+                item{OutlinedTextField(assignmentSearch,{assignmentSearch=it},Modifier.fillMaxWidth(),label={Text("Search by Personnel, SID, School or Project")},singleLine=true)}
+                items(activeAssignments.filter { a -> val q=assignmentSearch.trim(); q.isBlank() || listOf(a.displayName,a.username,a.project,a.lot,a.schoolId,a.schoolName,a.region,a.division,a.type).any{it.contains(q,true)} }) { assignment ->
+                    Row(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(12.dp)).padding(10.dp),verticalAlignment=Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                            Text("${assignment.schoolId} - ${assignment.schoolName}",fontWeight=FontWeight.Bold,color=Ink,fontSize=11.sp)
+                            Text("${assignment.project} - ${assignment.lot} • ${assignment.region} • ${assignment.division}",fontSize=9.sp,color=Muted)
+                            Text("${assignment.displayName} (@${assignment.username}) • ${assignment.type.uppercase()}",fontSize=10.sp,color=Navy)
+                        }
+                        TextButton(onClick={scope.launch{runCatching{SupabaseApi.adminAction(token,JSONObject().put("action","remove_assignments").put("assignment_id",assignment.id))}.onSuccess{activeAssignments=SupabaseApi.adminAssignments(token);metrics=SupabaseApi.adminOverview(token);setNotice("School assignment removed. Submitted files were preserved.")}.onFailure{setNotice(it.message.orEmpty())}}}) { Text("Remove",color=Red,fontSize=10.sp) }
+                    }
+                }
                 if(notice.isNotBlank())item{Text(notice,color=Navy,fontSize=12.sp)}
             }
             else -> LazyColumn(Modifier.weight(1f).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
@@ -475,7 +506,7 @@ private fun PersonnelPanel(
     selected:SchoolAssignment?,select:(SchoolAssignment)->Unit,onSignOut:()->Unit,
     onCamera:(((String)->Unit)->Unit),onGallery:(((Uri)->Unit)->Unit),onScanner:((String,Int,(Uri)->Unit)->Unit),
     savePhoto:(String,SchoolAssignment,String)->String,saveImage:(Uri,SchoolAssignment,String)->String,savePdf:(Uri,SchoolAssignment,String)->String,removeSubmission:(SchoolAssignment,String)->Boolean,
-    isDone:(SchoolAssignment,String)->Boolean,onSaved:(SchoolAssignment,String)->Unit
+    isDone:(SchoolAssignment,String)->Boolean,submissionState:(SchoolAssignment,String)->String,submissionFileName:(SchoolAssignment,String)->String,onSaved:(SchoolAssignment,String)->Unit
 ) {
     var search by remember{mutableStateOf("")};var filter by remember{mutableStateOf("All Schools")};var message by remember{mutableStateOf("")};var otherType by remember{mutableStateOf("SN")};var customOther by remember{mutableStateOf("")};var pageLimit by remember{mutableIntStateOf(20)}
     val canPhoto=p.role=="coverage"||p.role=="field";val canScan=p.role=="scanner"||p.role=="field"
@@ -518,10 +549,12 @@ private fun PersonnelPanel(
                                 }
                                 if(otherType=="Custom Task") OutlinedTextField(customOther,{customOther=it},Modifier.fillMaxWidth(),label={Text("Custom Task Name")},singleLine=true)
                             }
-                            Text(if(complete)"Status: Submitted Locally" else "Status: Incomplete",color=if(complete)Green else Red,fontWeight=FontWeight.Bold,fontSize=11.sp)
-                            Text("File Name: ${if(complete)"Saved to phone upload queue" else "—"}",fontSize=10.sp,color=Muted)
+                            val submissionStatus=submissionState(selected,task)
+                            val fileName=submissionFileName(selected,task)
+                            Text("Status: $submissionStatus",color=if(submissionStatus=="Uploaded to Google Drive")Green else if(complete)Navy else Red,fontWeight=FontWeight.Bold,fontSize=11.sp)
+                            Text("File Name: ${fileName.ifBlank{"—"}}",fontSize=10.sp,color=Muted)
                             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                                OutlinedButton(onClick={if(removeSubmission(selected,task))message="Local submission removed." else message="No local file found."},enabled=complete,modifier=Modifier.weight(1f)){Text("Remove",fontSize=10.sp)}
+                                OutlinedButton(onClick={if(removeSubmission(selected,task))message="Local submission removed." else message="No local file found."},enabled=complete,modifier=Modifier.weight(1f)){Text("Remove Submission",fontSize=9.sp)}
                                 if(photo) OutlinedButton(onClick={
                                     if(complete) removeSubmission(selected,task)
                                     val taskSchool=assignments.firstOrNull{it.schoolCatalogId==selected.schoolCatalogId && it.type=="coverage"} ?: selected
