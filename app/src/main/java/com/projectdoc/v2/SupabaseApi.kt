@@ -145,7 +145,7 @@ object SupabaseApi {
     }
 
     suspend fun adminFiles(token: String): List<AdminFile> {
-        val path="/rest/v1/submissions?select=id,category,file_name,mime_type,drive_web_url,review_status,submitted_at,profiles!submissions_uploaded_by_fkey(display_name,username),assignments(school_catalog(project_name,lot_name,region,division,school_id,school_name))&deleted_at=is.null&order=submitted_at.desc&limit=300"
+        val path="/rest/v1/submissions?select=id,category,file_name,mime_type,drive_web_url,review_status,submitted_at,profiles!submissions_uploaded_by_fkey(display_name,username),assignments(school_catalog(project_name,lot_name,region,division,school_id,school_name))&deleted_at=is.null&drive_file_id=not.is.null&order=submitted_at.desc&limit=300"
         val rows=JSONArray(execute(request(path,token)))
         return buildList {
             for(i in 0 until rows.length()) {
@@ -264,7 +264,7 @@ object SupabaseApi {
         for(i in 0 until submissions.length()) {
             val row=submissions.getJSONObject(i)
             if(row.optString("drive_file_id").isNotBlank()) uploaded++
-            if(row.optString("review_status")=="Pending Review") pendingReview++
+            if(row.optString("drive_file_id").isNotBlank() && row.optString("review_status")=="Pending Review") pendingReview++
             if(row.optString("sync_status")=="failed" || row.optString("review_status")=="Upload Failed") failed++
         }
         return JSONObject().put("personnel", profiles.length()).put("assignments", assignments.length())
