@@ -144,15 +144,21 @@ object SupabaseApi {
             }
             "set_active" -> {
                 val id = action.optString("profile_id")
-                execute(request("/rest/v1/profiles?id=eq.$id", token, "PATCH",
-                    JSONObject().put("is_active", action.optBoolean("is_active")).toString()))
-                return JSONObject().put("success", true)
+                val body = JSONObject().put("user_id",id).put("action",if(action.optBoolean("is_active"))"reactivate" else "deactivate")
+                return JSONObject(execute(request("/functions/v1/manage-field-user",token,"POST",body.toString())))
             }
             "remove_account" -> {
                 val id = action.optString("profile_id")
-                execute(request("/rest/v1/profiles?id=eq.$id", token, "PATCH", JSONObject().put("is_active", false).toString()))
+                val body = JSONObject().put("user_id",id).put("action","deactivate")
+                val result = JSONObject(execute(request("/functions/v1/manage-field-user",token,"POST",body.toString())))
                 execute(request("/rest/v1/assignments?assigned_to=eq.$id", token, "PATCH", JSONObject().put("is_active", false).toString()))
-                return JSONObject().put("success", true).put("preserved_submissions", true)
+                return result.put("preserved_submissions", true)
+            }
+            "update_credentials" -> {
+                val body=JSONObject().put("user_id",action.optString("profile_id"))
+                    .put("action","update_credentials").put("username",action.optString("username"))
+                    .put("password",action.optString("password"))
+                return JSONObject(execute(request("/functions/v1/manage-field-user",token,"POST",body.toString())))
             }
             "remove_assignments" -> {
                 val id = action.optString("profile_id")
