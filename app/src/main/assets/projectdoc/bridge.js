@@ -2,6 +2,7 @@
   "use strict";
   const Native = window.ProjectDocNative;
   if (!Native) return;
+  let introSeenTimerScheduled = false;
 
   const taskNames = {
     DR: "Delivery Receipt (DR)",
@@ -20,6 +21,17 @@
   function applySnapshot(raw) {
     const data = parse(raw);
     const profile = data.profile || null;
+    state.introPlayed = !!data.introPlayed;
+    const splash = document.getElementById("splash-screen");
+    if (state.introPlayed && splash) {
+      splash.style.display = "none";
+    } else if (!introSeenTimerScheduled) {
+      introSeenTimerScheduled = true;
+      setTimeout(() => {
+        state.introPlayed = true;
+        Native.markIntroSeen();
+      }, 4400);
+    }
     state.isOnline = !!data.isOnline;
     state.driveConnected = !!data.driveConnected;
     state.role = profile ? String(profile.role || "").toLowerCase() : null;
