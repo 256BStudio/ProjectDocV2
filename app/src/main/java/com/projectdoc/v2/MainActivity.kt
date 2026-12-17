@@ -315,7 +315,7 @@ private fun LoginScreen(u:String,onU:(String)->Unit,p:String,onP:(String)->Unit,
 private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTab:(String)->Unit,notice:String,setNotice:(String)->Unit,scope:CoroutineScope,signOut:()->Unit) {
     var metrics by remember { mutableStateOf(JSONObject()) }; var people by remember { mutableStateOf(emptyList<DocProfile>()) }; var files by remember { mutableStateOf(emptyList<AdminFile>()) }; var fileSearch by remember { mutableStateOf("") }
     val context=LocalContext.current
-    var fullName by remember { mutableStateOf("") }; var username by remember { mutableStateOf("") }; var password by remember { mutableStateOf("") }; var role by remember { mutableStateOf("coverage") }
+    var fullName by remember { mutableStateOf("") }; var username by remember { mutableStateOf("") }; var password by remember { mutableStateOf("") }; var role by remember { mutableStateOf("coverage") }; var editingId by remember { mutableStateOf("") }; var editUsername by remember { mutableStateOf("") }; var editPassword by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }; var project by remember { mutableStateOf("") }; var lot by remember { mutableStateOf("") }; var region by remember { mutableStateOf("") }; var division by remember { mutableStateOf("") }; var schoolSearch by remember { mutableStateOf("") }
     var schools by remember { mutableStateOf(emptyList<SchoolOption>()) }; var pickedSchools by remember { mutableStateOf(setOf<Long>()) }; var pickedPeople by remember { mutableStateOf(setOf<String>()) }
     val tabs=listOf("Overview","Assign Projects","Accounts","Files")
@@ -346,7 +346,23 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
                 item{Button(onClick={scope.launch{runCatching{SupabaseApi.adminAction(token,JSONObject().put("action","create_personnel").put("full_name",fullName).put("username",username).put("password",password).put("role",role))}.onSuccess{setNotice("Account created: $username");fullName="";username="";password="";people=SupabaseApi.personnel(token)}.onFailure{setNotice(it.message.orEmpty())}}},Modifier.fillMaxWidth()){Text("Create Personnel Account")}}
                 item{Heading("Active Personnel")};item{OutlinedTextField(search,{search=it},Modifier.fillMaxWidth(),label={Text("Search by Username")},singleLine=true)}
                 items(people.filter{it.role!="admin"&&(search.isBlank()||it.username.contains(search,true)||it.displayName.contains(search,true))}){person->
-                    PersonRow(person,onToggle={scope.launch{runCatching{SupabaseApi.adminAction(token,JSONObject().put("action","set_active").put("profile_id",person.id).put("is_active",!person.active))}.onSuccess{people=SupabaseApi.personnel(token);setNotice("Account updated.")}.onFailure{setNotice(it.message.orEmpty())}}},onRemove={scope.launch{runCatching{SupabaseApi.adminAction(token,JSONObject().put("action","remove_account").put("profile_id",person.id))}.onSuccess{people=SupabaseApi.personnel(token);setNotice("Account disabled; submission history preserved.")}.onFailure{setNotice(it.message.orEmpty())}}})
+                    Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                        PersonRow(person,
+                            onToggle={scope.launch{runCatching{SupabaseApi.adminAction(token,JSONObject().put("action","set_active").put("profile_id",person.id).put("is_active",!person.active))}.onSuccess{people=SupabaseApi.personnel(token);setNotice("Account updated.")}.onFailure{setNotice(it.message.orEmpty())}}},
+                            onRemove={scope.launch{runCatching{SupabaseApi.adminAction(token,JSONObject().put("action","remove_account").put("profile_id",person.id))}.onSuccess{people=SupabaseApi.personnel(token);setNotice("Account disabled; submission history preserved.")}.onFailure{setNotice(it.message.orEmpty())}}},
+                            onClear={scope.launch{runCatching{SupabaseApi.adminAction(token,JSONObject().put("action","remove_assignments").put("profile_id",person.id))}.onSuccess{setNotice("All active school assignments removed.")}.onFailure{setNotice(it.message.orEmpty())}}},
+                            onEdit={editingId=person.id;editUsername=person.username;editPassword=""}
+                        )
+                        if(editingId==person.id) Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(12.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                            Text("Edit Credentials",fontWeight=FontWeight.Bold,color=Ink)
+                            OutlinedTextField(editUsername,{editUsername=it},Modifier.fillMaxWidth(),label={Text("Username")},singleLine=true)
+                            OutlinedTextField(editPassword,{editPassword=it},Modifier.fillMaxWidth(),label={Text("New Password (leave blank to keep current)")},singleLine=true,visualTransformation=PasswordVisualTransformation())
+                            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick={editingId="";editPassword=""},modifier=Modifier.weight(1f)){Text("Cancel")}
+                                Button(onClick={scope.launch{runCatching{SupabaseApi.adminAction(token,JSONObject().put("action","update_credentials").put("profile_id",person.id).put("username",editUsername).put("password",editPassword))}.onSuccess{people=SupabaseApi.personnel(token);setNotice("Credentials updated.");editingId="";editPassword=""}.onFailure{setNotice(it.message.orEmpty())}},modifier=Modifier.weight(1f)){Text("Save Changes")}
+                            }
+                        }
+                    }
                 }
                 if(notice.isNotBlank())item{Text(notice,color=Navy,fontSize=12.sp)}
             }
@@ -490,9 +506,9 @@ private fun onGalleryForTask(
     Column(modifier.background(Color.White,RoundedCornerShape(15.dp)).padding(13.dp)){Text(value,color=DeepNavy,fontWeight=FontWeight.Black,fontSize=23.sp);Text(label,color=Muted,fontSize=10.sp)}
 }
 @Composable private fun Heading(text:String){Text(text,color=Ink,fontWeight=FontWeight.Bold,fontSize=16.sp)}
-@Composable private fun PersonRow(p:DocProfile,onToggle:(()->Unit)?=null,onRemove:(()->Unit)?=null){
+@Composable private fun PersonRow(p:DocProfile,onToggle:(()->Unit)?=null,onRemove:(()->Unit)?=null,onClear:(()->Unit)?=null,onEdit:(()->Unit)?=null){
     Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(13.dp)).padding(11.dp)){
         Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(p.displayName,fontWeight=FontWeight.Bold,color=Ink,fontSize=12.sp);Text("@${p.username}",color=Muted,fontSize=10.sp)};Text(p.role.uppercase(),color=Navy,fontWeight=FontWeight.Bold,fontSize=10.sp)}
-        Row(verticalAlignment=Alignment.CenterVertically){Text(if(p.active)"Active" else "Inactive",color=if(p.active)Green else Red,fontSize=10.sp,modifier=Modifier.weight(1f));if(onToggle!=null)TextButton(onClick=onToggle){Text(if(p.active)"Disable" else "Enable")};if(onRemove!=null)TextButton(onClick=onRemove){Text("Remove",color=Red)}}
+        Row(verticalAlignment=Alignment.CenterVertically){Text(if(p.active)"Active" else "Inactive",color=if(p.active)Green else Red,fontSize=10.sp,modifier=Modifier.weight(1f));if(onEdit!=null)TextButton(onClick=onEdit){Text("Edit")};if(onClear!=null)TextButton(onClick=onClear){Text("Clear Assignments")};if(onToggle!=null)TextButton(onClick=onToggle){Text(if(p.active)"Disable" else "Enable")};if(onRemove!=null)TextButton(onClick=onRemove){Text("Remove",color=Red)}}
     }
 }
