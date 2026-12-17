@@ -204,6 +204,7 @@ class MainActivity : ComponentActivity() {
         } }
         source.delete()
         values.clear(); values.put(MediaStore.Images.Media.IS_PENDING,0); contentResolver.update(uri,values,null,null)
+        removePending(s,t)
         addPending(s,t,name,"image/jpeg",uri.toString()); scheduleDriveSync(); return name
     }
     private fun storeGallery(src:Uri,s:SchoolAssignment,t:String):String {
@@ -222,6 +223,7 @@ class MainActivity : ComponentActivity() {
         if(compressed.size()>9_900_000) { contentResolver.delete(dest,null,null); error("Photo exceeds the 9.9 MB limit.") }
         contentResolver.openOutputStream(dest).use { output -> if(output==null) error("Cannot save selected image"); output.write(compressed.toByteArray()) }
         values.clear(); values.put(MediaStore.Images.Media.IS_PENDING,0); contentResolver.update(dest,values,null,null)
+        removePending(s,t)
         addPending(s,t,name,"image/jpeg",dest.toString()); scheduleDriveSync(); return name
     }
     private fun storePdf(src:Uri,s:SchoolAssignment,t:String,paperSize:String):String {
@@ -295,6 +297,7 @@ class MainActivity : ComponentActivity() {
             contentResolver.delete(dest,null,null)
             throw error
         }
+        if(category!="Others") removePending(s,category)
         addPending(s,category,name,"application/pdf",dest.toString())
         scheduleDriveSync()
         return name
@@ -664,7 +667,6 @@ private fun PersonnelPanel(
                                     onGallery{uri->runCatching{saveImage(uri,taskSchool,task)}.onSuccess{onSaved(selected,task);message="Saved locally: $it"}.onFailure{message=it.message.orEmpty()}}
                                 },modifier=Modifier.weight(1f)){Text("Gallery",fontSize=10.sp)} else Spacer(Modifier.weight(1f))
                                 Button(onClick={
-                                    if(complete && task!="Others") removeSubmission(selected,task)
                                     val taskSchool=assignments.firstOrNull{it.schoolCatalogId==selected.schoolCatalogId && it.type==if(photo)"coverage" else "scanner"} ?: selected
                                     if(photo) onCamera{b->runCatching{savePhoto(b,taskSchool,task)}.onSuccess{onSaved(selected,task);message="Saved locally: $it"}.onFailure{message=it.message.orEmpty()}}
                                     else onScanner("Full",pageLimit){u->
