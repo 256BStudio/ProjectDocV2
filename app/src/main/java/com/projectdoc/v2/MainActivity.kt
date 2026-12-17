@@ -465,8 +465,14 @@ private fun PersonnelPanel(
     var search by remember{mutableStateOf("")};var filter by remember{mutableStateOf("All Schools")};var message by remember{mutableStateOf("")}
     val canPhoto=p.role=="coverage"||p.role=="field";val canScan=p.role=="scanner"||p.role=="field"
     val schools=assignments.filter{(p.role=="field")||(canPhoto&&it.type=="coverage")||(canScan&&it.type=="scanner")}.distinctBy{it.schoolCatalogId}
-    val shown=schools.filter{s->(search.isBlank()||listOf(s.project,s.lot,s.schoolId,s.schoolName,s.region,s.division).any{it.contains(search,true)})&&when(filter){"Incomplete"->!isDone(s,"Package/Item")&&!isDone(s,"Delivery Receipt (DR)");"Submitted"->isDone(s,"Package/Item")||isDone(s,"Delivery Receipt (DR)");else->true}}
     val tasks=buildList{if(canPhoto)addAll(listOf("Package/Item","Receiving Personnel","Delivery Signage"));if(canScan)addAll(listOf("Delivery Receipt (DR)","Inspection and Acceptance Report (IAR)","Inventory Transfer Report (ITR)","Certificate of Complete Delivery (CCD)","Others"))}
+    var page by remember{mutableIntStateOf(0)}
+    LaunchedEffect(search,filter){page=0}
+    val shown=schools.filter{s->
+        (search.isBlank()||listOf(s.project,s.lot,s.schoolId,s.schoolName,s.region,s.division).any{it.contains(search,true)}) &&
+        when(filter){"Incomplete"->tasks.any{!isDone(s,it)};"Submitted"->tasks.isNotEmpty()&&tasks.all{isDone(s,it)};else->true}
+    }
+    val visibleSchools=shown.drop(page*20).take(20)
     Column(Modifier.fillMaxSize().background(Canvas)) {
         Column(Modifier.fillMaxWidth().background(DeepNavy,RoundedCornerShape(bottomStart=24.dp,bottomEnd=24.dp)).padding(17.dp)){
             Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("FIELD OPERATIONS",color=Color(0xFFB9CBE5),fontSize=10.sp,fontWeight=FontWeight.Bold);Text("Welcome, ${p.displayName}",color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold);Text("Tasks Summary, View Assigned Schools, Capture and Upload Assigned Tasks",color=Color(0xFFD7E2F2),fontSize=10.sp)};IconButton(onClick=onSignOut){Icon(Icons.Default.Logout,"Sign Out",tint=Color.White)}}
@@ -517,10 +523,13 @@ private fun PersonnelPanel(
             else->LazyColumn(Modifier.weight(1f).padding(14.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
                 item{OutlinedTextField(search,{search=it},Modifier.fillMaxWidth(),label={Text("Search Assigned Schools")},singleLine=true)}
                 item{Row(horizontalArrangement=Arrangement.spacedBy(5.dp)){listOf("All Schools","Incomplete","Submitted").forEach{v->FilterChip(filter==v,{filter=v},{Text(v,fontSize=10.sp)})}}}
-                items(shown){s->Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(14.dp)).padding(13.dp)){
+                items(visibleSchools){s->val completed=tasks.count{isDone(s,it)};val complete=tasks.isNotEmpty()&&completed==tasks.size;Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(14.dp)).padding(13.dp)){
                     Text("${s.schoolId} - ${s.schoolName}",fontWeight=FontWeight.Bold,color=Ink,fontSize=13.sp);Text("${s.project} - ${s.lot}",color=Muted,fontSize=10.sp);Text("Region: ${s.region} • Division: ${s.division}",color=Muted,fontSize=10.sp)
-                    Spacer(Modifier.height(7.dp));Button(onClick={select(s)},Modifier.fillMaxWidth()){Text("Start Work")}
+                    Text("$completed of ${tasks.size} Completed",color=Navy,fontSize=10.sp,fontWeight=FontWeight.Bold)
+                    Text("Status: ${if(complete)"Completed" else "Incomplete"}",color=if(complete)Green else Red,fontSize=11.sp,fontWeight=FontWeight.Bold)
+                    Spacer(Modifier.height(7.dp));Button(onClick={select(s)},Modifier.fillMaxWidth()){Text(if(p.role=="coverage")"Start Photo Coverage" else if(p.role=="scanner")"Start Document Scanner" else "Start Work")}
                 }}
+                item{Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text("Page ${page+1} of ${maxOf(1,(shown.size+19)/20)}",color=Muted,fontSize=10.sp);Row{TextButton(onClick={page=(page-1).coerceAtLeast(0)},enabled=page>0){Text("Previous")};TextButton(onClick={page=(page+1).coerceAtMost(((shown.size-1).coerceAtLeast(0))/20)},enabled=(page+1)*20<shown.size){Text("Next")}}}}
                 if(shown.isEmpty())item{Text("No assigned schools match this search.",color=Muted)}
             }
         }
