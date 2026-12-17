@@ -90,7 +90,7 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                     if (driveFileId.isBlank()) {
                         val segments = listOf(
                             item.optString("project"), item.optString("lot"), item.optString("region"),
-                            item.optString("division"), "${item.optString("school_id")}_${item.optString("school_name")}",
+                            item.optString("division"), "${item.optString("project")}_${item.optString("school_id")}_${item.optString("school_name")}",
                             if (item.optString("mime_type").startsWith("image/")) "PHOTO COVERAGE" else "SCANNED DOCUMENTS"
                         ).map { it.ifBlank { "Uncategorized" } }
                         var parent = BuildConfig.DRIVE_ROOT_FOLDER_ID
