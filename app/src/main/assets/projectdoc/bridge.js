@@ -303,7 +303,7 @@
             <div class="filter-row" style="margin-top:5px;">
               <button class="btn btn-tonal btn-sm" onclick="NativeProjectDocOpenFile('${encodeURIComponent(f.driveUrl||"")}')">View</button>
               <button class="btn btn-tonal btn-sm" onclick="NativeProjectDocReview('${esc(f.id)}','Approved')">Approve</button>
-              <button class="btn btn-danger btn-sm" onclick="Native.reviewFile('${esc(f.id)}','Needs Revision')">Needs Revision</button>
+              <button class="btn btn-danger btn-sm" onclick="NativeProjectDocReview('${esc(f.id)}','Needs Revision')">Needs Revision</button>
             </div>
           </div>`).join("") : '<div class="item-sub">No Drive files uploaded yet.</div>'}
       </div>
