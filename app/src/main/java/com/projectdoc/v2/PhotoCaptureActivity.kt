@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -38,6 +39,14 @@ import java.io.File
 
 class PhotoCaptureActivity : ComponentActivity() {
     private var imageCapture: ImageCapture? = null
+    private val galleryPicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            setResult(RESULT_OK, Intent().putExtra("gallery_uri", uri.toString()))
+            finish()
+        }
+    }
+
+    fun openGallery() { galleryPicker.launch("image/*") }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -112,11 +121,17 @@ private fun PhotoCaptureScreen(activity: PhotoCaptureActivity) {
         }
 
         if (captured == null && permitted) {
-            Row(Modifier.align(Alignment.BottomEnd).fillMaxWidth().padding(22.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { activity.capture { file -> if (file != null) captured = file else error = "Photo capture failed." } },
-                    modifier = Modifier.size(76.dp).background(Color.White, CircleShape)) {
-                    Icon(Icons.Default.CameraAlt, "Capture Photo", tint = Color(0xFF143B75), modifier = Modifier.size(38.dp))
-                }
+            Text("1x Wide • Not Zoomed In",color=Color.White,fontSize=11.sp,
+                modifier=Modifier.align(Alignment.TopCenter).padding(top=16.dp)
+                    .background(Color(0x88071936),RoundedCornerShape(8.dp)).padding(horizontal=10.dp,vertical=6.dp))
+            IconButton(onClick = { activity.capture { file -> if (file != null) captured = file else error = "Photo capture failed." } },
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end=18.dp).size(66.dp).background(Color.White,CircleShape)) {
+                Icon(Icons.Default.CameraAlt, "Capture Photo", tint = Color(0xFF1558D6), modifier = Modifier.size(34.dp))
+            }
+            IconButton(onClick={activity.openGallery()},
+                modifier=Modifier.align(Alignment.BottomEnd).padding(end=22.dp,bottom=20.dp)
+                    .size(48.dp).background(Color(0xEEFFFFFF),CircleShape)) {
+                Icon(Icons.Default.PhotoLibrary,"Open Gallery",tint=Color(0xFF14191F),modifier=Modifier.size(24.dp))
             }
         } else if (captured != null) {
             Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xCC071936)).padding(14.dp),
