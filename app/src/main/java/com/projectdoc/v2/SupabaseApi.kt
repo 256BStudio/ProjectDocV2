@@ -16,7 +16,7 @@ data class SchoolAssignment(
     val id: String, val schoolCatalogId: Long, val project: String, val lot: String,
     val region: String, val division: String, val schoolId: String, val schoolName: String, val type: String
 )
-data class SchoolOption(val id: Long, val project: String, val lot: String, val region: String, val division: String, val sid: String, val name: String)
+data class SchoolOption(val id: Long, val project: String, val lot: String, val region: String, val division: String, val sid: String, val name: String)\ndata class AdminFile(val id:String,val category:String,val fileName:String,val mimeType:String,val driveUrl:String,val reviewStatus:String,val submittedAt:String,val project:String,val lot:String,val schoolId:String,val schoolName:String,val region:String,val division:String,val uploader:String)
 data class LoginResult(val accessToken: String, val refreshToken: String, val profile: DocProfile)
 
 object SupabaseApi {
@@ -108,6 +108,28 @@ object SupabaseApi {
                     s.optString("division"), s.optString("school_id"), s.optString("school_name")))
             }
         }
+    }
+
+    suspend fun adminFiles(token: String): List<AdminFile> {
+        val path="/rest/v1/submissions?select=id,category,file_name,mime_type,drive_web_url,review_status,submitted_at,profiles!submissions_uploaded_by_fkey(display_name,username),assignments(school_catalog(project_name,lot_name,region,division,school_id,school_name))&deleted_at=is.null&order=submitted_at.desc&limit=300"
+        val rows=JSONArray(execute(request(path,token)))
+        return buildList {
+            for(i in 0 until rows.length()) {
+                val row=rows.getJSONObject(i)
+                val school=row.optJSONObject("assignments")?.optJSONObject("school_catalog") ?: JSONObject()
+                val uploader=row.optJSONObject("profiles") ?: JSONObject()
+                add(AdminFile(row.optString("id"),row.optString("category"),row.optString("file_name"),row.optString("mime_type"),
+                    row.optString("drive_web_url"),row.optString("review_status"),row.optString("submitted_at"),
+                    school.optString("project_name"),school.optString("lot_name"),school.optString("school_id"),
+                    school.optString("school_name"),school.optString("region"),school.optString("division"),
+                    uploader.optString("display_name",uploader.optString("username"))))
+            }
+        }
+    }
+
+    suspend fun reviewFile(token:String,id:String,status:String,note:String="") {
+        execute(request("/rest/v1/submissions?id=eq.$id",token,"PATCH",
+            JSONObject().put("review_status",status).put("review_note",note).toString()))
     }
 
     suspend fun adminAction(token: String, action: JSONObject): JSONObject {
