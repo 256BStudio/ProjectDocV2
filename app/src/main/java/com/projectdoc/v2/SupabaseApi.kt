@@ -60,6 +60,11 @@ object SupabaseApi {
                 p.optString("role", "coverage"), p.optBoolean("is_active", true)))
     }
 
+    suspend fun refreshSession(refreshToken: String): JSONObject {
+        return JSONObject(execute(request("/auth/v1/token?grant_type=refresh_token", method = "POST",
+            body = JSONObject().put("refresh_token", refreshToken).toString())))
+    }
+
     suspend fun assignments(token: String, profileId: String): List<SchoolAssignment> {
         val path = "/rest/v1/assignments?select=id,school_catalog_id,assignment_type,school_catalog(project_name,lot_name,region,division,school_id,school_name)&assigned_to=eq.$profileId&is_active=eq.true&order=created_at.desc"
         val array = JSONArray(execute(request(path, token)))
