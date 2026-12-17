@@ -15,6 +15,13 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Build
 import android.provider.MediaStore
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.webkit.WebChromeClient
+import android.webkit.JavascriptInterface
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import androidx.lifecycle.lifecycleScope
 import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.common.api.ApiException
@@ -80,6 +87,17 @@ private val Muted = Color(0xFF434E5B)
 class MainActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("projectdoc_v2", Context.MODE_PRIVATE) }
     private var resumeCounter by mutableIntStateOf(0)
+    private lateinit var projectDocWebView: WebView
+    private var webReady = false
+    private var webProfile: DocProfile? = null
+    private var webToken: String = ""
+    private var webRefreshToken: String = ""
+    private var webAssignments: List<SchoolAssignment> = emptyList()
+    private var webPeople: List<DocProfile> = emptyList()
+    private var webAdminFiles: List<AdminFile> = emptyList()
+    private var webAdminAssignments: List<AdminAssignment> = emptyList()
+    private var webMetrics: JSONObject = JSONObject()
+    private val webCatalog = mutableMapOf<String,List<String>>()
     private var photoResult: ((String) -> Unit)? = null
     private var photoGalleryResult: ((Uri) -> Unit)? = null
     private var galleryResult: ((Uri) -> Unit)? = null
@@ -102,7 +120,11 @@ class MainActivity : ComponentActivity() {
     private val driveSignIn = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == RESULT_OK) {
             runCatching { GoogleSignIn.getSignedInAccountFromIntent(result.data).getResult(ApiException::class.java) }
-                .onSuccess { account -> prefs.edit().putString("drive_account",account.email.orEmpty()).apply(); scheduleDriveSync() }
+                .onSuccess { account ->
+                    prefs.edit().putString("drive_account",account.email.orEmpty()).apply()
+                    scheduleDriveSync()
+                    if (webReady) pushWebSnapshot(persist = true)
+                }
         }
     }
     private fun connectDrive() {
@@ -124,7 +146,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onResume() { super.onResume(); resumeCounter++; if(prefs.getString("drive_account","").orEmpty().isNotBlank()) scheduleDriveSync() }
+    override fun onResume() {
+        super.onResume()
+        resumeCounter++
+        if(prefs.getString("drive_account","").orEmpty().isNotBlank()) scheduleDriveSync()
+        if (webReady && webProfile != null) lifecycleScope.launch { refreshWebData() }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -132,36 +159,12 @@ class MainActivity : ComponentActivity() {
         window.statusBarColor = android.graphics.Color.rgb(241,244,249)
         window.navigationBarColor = android.graphics.Color.rgb(241,244,249)
         window.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-        setContent {
-            val wallpaperPalette = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) dynamicLightColorScheme(this) else lightColorScheme()
-            val projectDocPalette = wallpaperPalette.copy(primary=Navy,onPrimary=Color.White,error=Red,background=Canvas,surface=Color.White,onSurface=Ink,onBackground=Ink)
-            MaterialTheme(colorScheme = projectDocPalette) {
-                ProjectDocApp(prefs, resumeCounter=resumeCounter, onConnectDrive={connectDrive()}, driveAccount=prefs.getString("drive_account","").orEmpty(),
-                    onCamera = { photoCb,galleryCb -> photoResult=photoCb; photoGalleryResult=galleryCb; camera.launch(Intent(this,PhotoCaptureActivity::class.java)) },
-                    onGallery = { cb -> galleryResult=cb; gallery.launch("image/*") },
-                    onScanner = { mode,limit,paperSize,cb ->
-                        pdfResult=cb
-                        if (mode.equals("Manual", ignoreCase = true)) {
-                            manualScanner.launch(Intent(this, ManualDocumentCaptureActivity::class.java)
-                                .putExtra("page_limit", limit).putExtra("paper_size", paperSize))
-                        } else {
-                            val options=GmsDocumentScannerOptions.Builder().setGalleryImportAllowed(true).setPageLimit(limit)
-                                .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
-                                .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL).build()
-                            GmsDocumentScanning.getClient(options).getStartScanIntent(this)
-                                .addOnSuccessListener { scanner.launch(IntentSenderRequest.Builder(it).build()) }
-                                .addOnFailureListener { error ->
-                                    android.widget.Toast.makeText(this, "Scanner could not start: ${error.localizedMessage ?: "Please try again."}", android.widget.Toast.LENGTH_LONG).show()
-                                }
-                        }
-                    },
-                    savePhoto = { b,s,t -> storePhoto(b,s,t) },
-                    saveImage = { u,s,t -> storeGallery(u,s,t) },
-                    savePdf = { u,s,t,size -> storePdf(u,s,t,size) },
-                    removeSubmission = { s,t -> removePending(s,t) }
-                )
-            }
-        }
+        webProfile = SupabaseApi.parseProfile(prefs.getString("profile", "").orEmpty())
+        webToken = prefs.getString("access_token", "").orEmpty()
+        webRefreshToken = prefs.getString("refresh_token", "").orEmpty()
+        webAssignments = readCachedAssignments()
+        restoreCachedWebSnapshot()
+        mountProjectDocWebView()
     }
 
     private fun clean(s:String)=s.trim().replace(Regex("[^A-Za-z0-9 ._-]"),"").replace(Regex("\\s+")," ")
