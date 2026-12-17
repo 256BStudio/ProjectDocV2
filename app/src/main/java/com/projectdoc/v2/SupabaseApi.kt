@@ -93,8 +93,8 @@ object SupabaseApi {
         }
     }
 
-    suspend fun searchSchools(token: String, search: String, project: String, lot: String, region: String, division: String): List<SchoolOption> {
-        val params = mutableListOf("select=id,project_name,lot_name,region,division,school_id,school_name", "limit=100", "order=school_name.asc")
+    suspend fun searchSchools(token: String, search: String, project: String, lot: String, region: String, division: String, offset:Int=0): List<SchoolOption> {
+        val params = mutableListOf("select=id,project_name,lot_name,region,division,school_id,school_name", "limit=100", "offset=$offset", "order=school_name.asc")
         if (project.isNotBlank()) params += "project_name=eq.${URLEncoder.encode(project, "UTF-8")}"
         if (lot.isNotBlank()) params += "lot_name=eq.${URLEncoder.encode(lot, "UTF-8")}"
         if (region.isNotBlank()) params += "region=eq.${URLEncoder.encode(region, "UTF-8")}"
