@@ -96,7 +96,7 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                         .put("local_uri", localUri)
                         .put("file_size_bytes", bytes.size)
                         .put("sync_status", "synced")
-                    insertSubmission(submission, supabaseToken)
+                    if (!submissionExists(driveFileId, supabaseToken)) insertSubmission(submission, supabaseToken)
                 } catch (e: UserRecoverableAuthException) {
                     throw e
                 } catch (e: Exception) {
@@ -152,6 +152,17 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
             val raw = it.body?.string().orEmpty()
             if (!it.isSuccessful) throw IllegalStateException("Drive upload failed (${it.code}).")
             JSONObject(raw)
+        }
+    }
+
+    private fun submissionExists(fileId: String, token: String): Boolean {
+        val url="${BuildConfig.SUPABASE_URL.trimEnd('/')}/rest/v1/submissions?select=id&drive_file_id=eq.${URLEncoder.encode(fileId,"UTF-8")}&limit=1"
+        val request=Request.Builder().url(url).header("apikey",BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+            .header("Authorization","Bearer $token").get().build()
+        return http.newCall(request).execute().use { response ->
+            if(!response.isSuccessful) throw IllegalStateException("Unable to verify uploaded file record.")
+            val rows=JSONArray(response.body?.string().orEmpty())
+            rows.length()>0
         }
     }
 
