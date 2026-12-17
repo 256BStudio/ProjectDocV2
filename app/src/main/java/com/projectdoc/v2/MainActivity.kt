@@ -13,6 +13,7 @@ import android.os.ParcelFileDescriptor
 import java.io.ByteArrayOutputStream
 import android.net.Uri
 import android.os.Bundle
+import android.os.Build
 import android.provider.MediaStore
 import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
@@ -39,6 +40,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.*
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -66,13 +68,13 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 
-private val Navy = Color(0xFF143B75)
+private val Navy = Color(0xFF1558D6)
 private val DeepNavy = Color(0xFF0B2347)
-private val Canvas = Color(0xFFF1F4F9)
+private val Canvas = Color(0xFFF4F6F8)
 private val Red = Color(0xFFC62828)
-private val Green = Color(0xFF167447)
-private val Ink = Color(0xFF071936)
-private val Muted = Color(0xFF65748B)
+private val Green = Color(0xFF1B7F46)
+private val Ink = Color(0xFF14191F)
+private val Muted = Color(0xFF434E5B)
 
 class MainActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("projectdoc_v2", Context.MODE_PRIVATE) }
@@ -118,7 +120,9 @@ class MainActivity : ComponentActivity() {
         window.navigationBarColor = android.graphics.Color.rgb(241,244,249)
         window.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme(primary=Navy,onPrimary=Color.White,error=Red,background=Canvas,surface=Color.White)) {
+            val wallpaperPalette = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) dynamicLightColorScheme(this) else lightColorScheme()
+            val projectDocPalette = wallpaperPalette.copy(primary=Navy,onPrimary=Color.White,error=Red,background=Canvas,surface=Color.White,onSurface=Ink,onBackground=Ink)
+            MaterialTheme(colorScheme = projectDocPalette) {
                 ProjectDocApp(prefs, resumeCounter=resumeCounter, onConnectDrive={connectDrive()}, driveAccount=prefs.getString("drive_account","").orEmpty(),
                     onCamera = { cb -> photoResult=cb; camera.launch(Intent(this,PhotoCaptureActivity::class.java)) },
                     onGallery = { cb -> galleryResult=cb; gallery.launch("image/*") },
