@@ -8,6 +8,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 data class DocProfile(val id: String, val username: String, val displayName: String, val role: String, val active: Boolean)
@@ -15,6 +16,7 @@ data class SchoolAssignment(
     val id: String, val schoolCatalogId: Long, val project: String, val lot: String,
     val region: String, val division: String, val schoolId: String, val schoolName: String, val type: String
 )
+data class SchoolOption(val id: Long, val project: String, val lot: String, val region: String, val division: String, val sid: String, val name: String)
 data class LoginResult(val accessToken: String, val refreshToken: String, val profile: DocProfile)
 
 object SupabaseApi {
@@ -41,7 +43,7 @@ object SupabaseApi {
             if (!response.isSuccessful) {
                 val message = runCatching {
                     val obj = JSONObject(content)
-                    obj.optString("message").ifBlank { obj.optString("error_description") }
+                    obj.optString("message").ifBlank { obj.optString("error_description") }.ifBlank { obj.optString("error") }
                 }.getOrDefault("")
                 throw IllegalStateException(message.ifBlank { "Server request failed (${response.code})." })
             }
@@ -73,6 +75,36 @@ object SupabaseApi {
         }
     }
 
+    suspend fun personnel(token: String): List<DocProfile> {
+        val array = JSONArray(execute(request("/rest/v1/profiles?select=id,username,display_name,role,is_active&order=display_name.asc", token)))
+        return buildList {
+            for (i in 0 until array.length()) {
+                val p = array.getJSONObject(i)
+                add(DocProfile(p.optString("id"), p.optString("username"), p.optString("display_name"), p.optString("role"), p.optBoolean("is_active")))
+            }
+        }
+    }
+
+    suspend fun searchSchools(token: String, search: String, project: String, lot: String, region: String, division: String): List<SchoolOption> {
+        val params = mutableListOf("select=id,project_name,lot_name,region,division,school_id,school_name", "limit=100", "order=school_name.asc")
+        if (project.isNotBlank()) params += "project_name=eq.${URLEncoder.encode(project, "UTF-8")}"
+        if (lot.isNotBlank()) params += "lot_name=eq.${URLEncoder.encode(lot, "UTF-8")}"
+        if (region.isNotBlank()) params += "region=eq.${URLEncoder.encode(region, "UTF-8")}"
+        if (division.isNotBlank()) params += "division=eq.${URLEncoder.encode(division, "UTF-8")}"
+        if (search.isNotBlank()) {
+            val safe = search.replace(",", " ").trim()
+            params += "or=(school_id.ilike.*${URLEncoder.encode(safe, "UTF-8")}*,school_name.ilike.*${URLEncoder.encode(safe, "UTF-8")}*)"
+        }
+        val array = JSONArray(execute(request("/rest/v1/school_catalog?${params.joinToString("&")}", token)))
+        return buildList {
+            for (i in 0 until array.length()) {
+                val s = array.getJSONObject(i)
+                add(SchoolOption(s.optLong("id"), s.optString("project_name"), s.optString("lot_name"), s.optString("region"),
+                    s.optString("division"), s.optString("school_id"), s.optString("school_name")))
+            }
+        }
+    }
+
     suspend fun adminAction(token: String, action: JSONObject): JSONObject =
         JSONObject(execute(request("/functions/v1/projectdoc-admin", token, "POST", action.toString())))
 
@@ -80,7 +112,10 @@ object SupabaseApi {
         val profiles = JSONArray(execute(request("/rest/v1/profiles?select=id&is_active=eq.true", token)))
         val assignments = JSONArray(execute(request("/rest/v1/assignments?select=id,school_catalog_id&is_active=eq.true", token)))
         val submissions = JSONArray(execute(request("/rest/v1/submissions?select=id&drive_file_id=not.is.null", token)))
-        return JSONObject().put("personnel", profiles.length()).put("assignments", assignments.length()).put("uploaded", submissions.length())
+        val uniqueSchools = mutableSetOf<Long>()
+        for (i in 0 until assignments.length()) uniqueSchools += assignments.getJSONObject(i).optLong("school_catalog_id")
+        return JSONObject().put("personnel", profiles.length()).put("assignments", assignments.length())
+            .put("schools", uniqueSchools.size).put("uploaded", submissions.length())
     }
 
     fun profileJson(profile: DocProfile): String = JSONObject().put("id", profile.id).put("username", profile.username)
