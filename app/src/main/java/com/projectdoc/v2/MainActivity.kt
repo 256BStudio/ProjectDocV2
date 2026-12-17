@@ -34,6 +34,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -48,6 +51,7 @@ import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -98,7 +102,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = android.graphics.Color.rgb(241,244,249)
         window.navigationBarColor = android.graphics.Color.rgb(241,244,249)
-        window.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        window.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         setContent {
             MaterialTheme(colorScheme = lightColorScheme(primary=Navy,onPrimary=Color.White,error=Red,background=Canvas,surface=Color.White)) {
                 ProjectDocApp(prefs, resumeCounter=resumeCounter, onConnectDrive={connectDrive()}, driveAccount=prefs.getString("drive_account","").orEmpty(),
@@ -212,6 +216,7 @@ private fun ProjectDocApp(
     savePhoto:(String,SchoolAssignment,String)->String, saveImage:(Uri,SchoolAssignment,String)->String, savePdf:(Uri,SchoolAssignment,String)->String, removeSubmission:(SchoolAssignment,String)->Boolean
 ) {
     var profile by remember { mutableStateOf(SupabaseApi.parseProfile(prefs.getString("profile",null).orEmpty())) }
+    var introVisible by remember { mutableStateOf(profile==null && !prefs.getBoolean("intro_seen",false)) }
     var token by remember { mutableStateOf(prefs.getString("access_token","").orEmpty()) }
     var refreshToken by remember { mutableStateOf(prefs.getString("refresh_token","").orEmpty()) }
     var username by remember { mutableStateOf("") }; var password by remember { mutableStateOf("") }
@@ -267,6 +272,14 @@ private fun ProjectDocApp(
             }.onFailure { online=false; notice="Offline mode: using saved assignments." }
         }
     }
+    LaunchedEffect(Unit) {
+        if(introVisible) {
+            delay(2400)
+            prefs.edit().putBoolean("intro_seen",true).apply()
+            introVisible=false
+        }
+    }
+
     LaunchedEffect(profile?.id) {
         if(profile!=null) {
             val cached=JSONArray(prefs.getString("cached_assignments","[]"))
@@ -277,7 +290,7 @@ private fun ProjectDocApp(
         }
     }
 
-    if(profile==null) LoginScreen(username,{username=it},password,{password=it},message,busy) {
+    if(introVisible) IntroScreen() else if(profile==null) LoginScreen(username,{username=it},password,{password=it},message,busy) {
         if(username.isBlank()||password.isBlank()) message="Enter your username and password."
         else { busy=true; scope.launch {
             runCatching { SupabaseApi.login(username,password) }.onSuccess { result ->
@@ -294,6 +307,21 @@ private fun ProjectDocApp(
         onCamera=onCamera,onGallery=onGallery,onScanner=onScanner,savePhoto=savePhoto,saveImage=saveImage,savePdf=savePdf,removeSubmission={ school,task -> val removed=removeSubmission(school,task); if(removed) done=done-"${school.schoolCatalogId}:$task"; pending=JSONArray(prefs.getString("pending_files","[]")).length(); removed },
         isDone={ school,task -> "${school.schoolCatalogId}:$task" in done },
         onSaved={ school,task -> done=done+"${school.schoolCatalogId}:$task"; pending=JSONArray(prefs.getString("pending_files","[]")).length() })
+}
+
+@Composable
+private fun IntroScreen() {
+    var showWord by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { delay(1350); showWord=true }
+    val logoAlpha by animateFloatAsState(if(showWord) 1f else 0.35f, animationSpec=tween(1200), label="pdFade")
+    val logoOffset by animateDpAsState(if(showWord) (-28).dp else 0.dp, animationSpec=tween(650), label="pdMove")
+    Box(Modifier.fillMaxSize().background(Color.Black),contentAlignment=Alignment.Center) {
+        Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Text("PD",color=Color.White,fontSize=62.sp,fontWeight=FontWeight.Black,
+                modifier=Modifier.offset(y=logoOffset).then(Modifier),style=androidx.compose.ui.text.TextStyle(color=Color.White.copy(alpha=logoAlpha)))
+            if(showWord) Text("ProjectDoc",color=Color.White,fontSize=24.sp,fontWeight=FontWeight.Medium)
+        }
+    }
 }
 
 @Composable
