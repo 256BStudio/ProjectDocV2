@@ -144,27 +144,35 @@ object SupabaseApi {
                 val schoolFilter = schoolValues.joinToString(",")
                 val peopleFilter = profileValues.joinToString(",")
                 val existing = JSONArray(execute(request(
-                    "/rest/v1/assignments?select=school_catalog_id,assigned_to,assignment_type&assigned_to=in.($peopleFilter)&school_catalog_id=in.($schoolFilter)",
+                    "/rest/v1/assignments?select=id,school_catalog_id,assigned_to,assignment_type,is_active&assigned_to=in.($peopleFilter)&school_catalog_id=in.($schoolFilter)",
                     token
                 )))
-                val known = mutableSetOf<String>()
+                val existingByKey = mutableMapOf<String, Pair<String, Boolean>>()
                 for (i in 0 until existing.length()) {
                     val row = existing.getJSONObject(i)
-                    known += "${row.optLong("school_catalog_id")}:${row.optString("assigned_to")}:${row.optString("assignment_type")}"
+                    val key = "${row.optLong("school_catalog_id")}:${row.optString("assigned_to")}:${row.optString("assignment_type")}"
+                    existingByKey[key] = row.optString("id") to row.optBoolean("is_active")
                 }
                 val rows = JSONArray()
+                var reactivated = 0
                 for (id in profileValues) {
                     val person = people[id] ?: continue
                     if (!person.active || person.role == "admin") continue
                     val types = when (person.role) { "field" -> listOf("coverage", "scanner"); "coverage" -> listOf("coverage"); "scanner" -> listOf("scanner"); else -> emptyList() }
                     for (schoolId in schoolValues) for (type in types) {
-                        if ("${schoolId}:$id:$type" !in known) rows.put(JSONObject()
+                        val key = "$schoolId:$id:$type"
+                        val old = existingByKey[key]
+                        if (old == null) rows.put(JSONObject()
                             .put("school_catalog_id", schoolId).put("assigned_to", id)
                             .put("assignment_type", type).put("assigned_by", actor).put("is_active", true))
+                        else if (!old.second) {
+                            execute(request("/rest/v1/assignments?id=eq.${old.first}", token, "PATCH", JSONObject().put("is_active", true).put("assigned_by", actor).toString()))
+                            reactivated++
+                        }
                     }
                 }
                 if (rows.length() > 0) execute(request("/rest/v1/assignments", token, "POST", rows.toString()))
-                return JSONObject().put("success", true).put("assignments_created", rows.length())
+                return JSONObject().put("success", true).put("assignments_created", rows.length()).put("reactivated", reactivated)
             }
         }
         throw IllegalArgumentException("Unsupported administrator action.")
