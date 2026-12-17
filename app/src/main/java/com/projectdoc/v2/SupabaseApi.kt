@@ -138,6 +138,7 @@ object SupabaseApi {
                 val schoolIds = action.optJSONArray("school_catalog_ids") ?: JSONArray()
                 if (ids.length() == 0 || schoolIds.length() == 0) throw IllegalArgumentException("Select personnel and schools first.")
                 val people = personnel(token).associateBy { it.id }
+                val actor = JSONObject(execute(request("/auth/v1/user", token))).optString("id")
                 val schoolValues = (0 until schoolIds.length()).map { schoolIds.getLong(it) }
                 val profileValues = (0 until ids.length()).map { ids.getString(it) }
                 val schoolFilter = schoolValues.joinToString(",")
@@ -159,7 +160,7 @@ object SupabaseApi {
                     for (schoolId in schoolValues) for (type in types) {
                         if ("${schoolId}:$id:$type" !in known) rows.put(JSONObject()
                             .put("school_catalog_id", schoolId).put("assigned_to", id)
-                            .put("assignment_type", type).put("is_active", true))
+                            .put("assignment_type", type).put("assigned_by", actor).put("is_active", true))
                     }
                 }
                 if (rows.length() > 0) execute(request("/rest/v1/assignments", token, "POST", rows.toString()))
@@ -170,13 +171,18 @@ object SupabaseApi {
     }
 
     suspend fun adminOverview(token: String): JSONObject {
-        val profiles = JSONArray(execute(request("/rest/v1/profiles?select=id&is_active=eq.true", token)))
-        val assignments = JSONArray(execute(request("/rest/v1/assignments?select=id,school_catalog_id&is_active=eq.true", token)))
-        val submissions = JSONArray(execute(request("/rest/v1/submissions?select=id&drive_file_id=not.is.null", token)))
+        val profiles = JSONArray(execute(request("/rest/v1/profiles?select=id&is_active=eq.true&role=neq.admin", token)))
+        val assignments = JSONArray(execute(request("/rest/v1/assignments?select=id,school_catalog_id,school_catalog(lot_name)&is_active=eq.true", token)))
+        val submissions = JSONArray(execute(request("/rest/v1/submissions?select=id&drive_file_id=not.is.null&deleted_at=is.null", token)))
         val uniqueSchools = mutableSetOf<Long>()
-        for (i in 0 until assignments.length()) uniqueSchools += assignments.getJSONObject(i).optLong("school_catalog_id")
+        val uniqueLots = mutableSetOf<String>()
+        for (i in 0 until assignments.length()) {
+            val row = assignments.getJSONObject(i)
+            uniqueSchools += row.optLong("school_catalog_id")
+            row.optJSONObject("school_catalog")?.optString("lot_name")?.takeIf { it.isNotBlank() }?.let { uniqueLots += it }
+        }
         return JSONObject().put("personnel", profiles.length()).put("assignments", assignments.length())
-            .put("schools", uniqueSchools.size).put("uploaded", submissions.length())
+            .put("schools", uniqueSchools.size).put("lots", uniqueLots.size).put("uploaded", submissions.length())
     }
 
     fun profileJson(profile: DocProfile): String = JSONObject().put("id", profile.id).put("username", profile.username)
