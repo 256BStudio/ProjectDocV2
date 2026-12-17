@@ -80,7 +80,7 @@ class ManualDocumentCaptureActivity : ComponentActivity() {
     fun finishPdf() {
         if (pages.isEmpty()) return
         val size = intent.getStringExtra("paper_size") ?: "A4"
-        val dimensions = when (size) { "Letter" -> 612 to 792; "Legal" -> 612 to 1008; else -> 595 to 842 }
+        val dimensions = when (size) { "Letter" -> 612 to 792; "8.5 x 14", "Legal" -> 612 to 1008; else -> 595 to 842 }
         val document = PdfDocument()
         try {
             pages.forEachIndexed { index, file ->
