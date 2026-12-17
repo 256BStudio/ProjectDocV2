@@ -143,7 +143,15 @@ class MainActivity : ComponentActivity() {
         val folder="Pictures/ProjectDocV2/${clean(s.project)}/${clean(s.schoolId)}_${clean(s.schoolName)}"
         val values=ContentValues().apply { put(MediaStore.Images.Media.DISPLAY_NAME,name); put(MediaStore.Images.Media.MIME_TYPE,"image/jpeg"); put(MediaStore.Images.Media.RELATIVE_PATH,folder); put(MediaStore.Images.Media.IS_PENDING,1) }
         val uri=contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values) ?: error("Cannot create photo")
-        contentResolver.openOutputStream(uri)?.use { if(!b.compress(Bitmap.CompressFormat.JPEG,92,it)) error("Photo save failed") } ?: error("Cannot write photo")
+        val compressed=ByteArrayOutputStream()
+        var quality=92
+        do {
+            compressed.reset()
+            b.compress(Bitmap.CompressFormat.JPEG,quality,compressed)
+            quality-=8
+        } while(compressed.size()>9_900_000 && quality>=64)
+        if(compressed.size()>9_900_000) { contentResolver.delete(uri,null,null); error("Photo exceeds the 9.9 MB limit.") }
+        contentResolver.openOutputStream(uri)?.use { it.write(compressed.toByteArray()) } ?: error("Cannot write photo")
         values.clear(); values.put(MediaStore.Images.Media.IS_PENDING,0); contentResolver.update(uri,values,null,null)
         addPending(s,t,name,"image/jpeg",uri.toString()); scheduleDriveSync(); return name
     }
@@ -241,9 +249,9 @@ private fun ProjectDocApp(
             busy=false
         } }
     } else if(profile!!.role=="admin") AdminPanel(profile!!,token,online,tab,{tab=it},notice,{notice=it},scope) {
-        prefs.edit().clear().apply(); profile=null; token=""; assignments=emptyList()
+        prefs.edit().remove("profile").remove("access_token").remove("refresh_token").remove("cached_assignments").apply(); profile=null; token=""; assignments=emptyList()
     } else PersonnelPanel(profile!!,assignments,online,pending,driveAccount,onConnectDrive,tab,{tab=it},selectedSchool,{selectedSchool=it;tab="Work"},
-        onSignOut={prefs.edit().clear().apply();profile=null;token="";assignments=emptyList()},
+        onSignOut={prefs.edit().remove("profile").remove("access_token").remove("refresh_token").remove("cached_assignments").apply();profile=null;token="";assignments=emptyList()},
         onCamera=onCamera,onGallery=onGallery,onScanner=onScanner,savePhoto=savePhoto,saveImage=saveImage,savePdf=savePdf,removeSubmission={ school,task -> val removed=removeSubmission(school,task); if(removed) done=done-"${school.schoolCatalogId}:$task"; pending=JSONArray(prefs.getString("pending_files","[]")).length(); removed },
         isDone={ school,task -> "${school.schoolCatalogId}:$task" in done },
         onSaved={ school,task -> done=done+"${school.schoolCatalogId}:$task"; pending=JSONArray(prefs.getString("pending_files","[]")).length() })
@@ -369,7 +377,7 @@ private fun PersonnelPanel(
                             Text("File Name: ${if(complete)"Saved to phone upload queue" else "—"}",fontSize=10.sp,color=Muted)
                             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
                                 OutlinedButton(onClick={if(removeSubmission(selected,task))message="Local submission removed." else message="No local file found."},enabled=complete,modifier=Modifier.weight(1f)){Text("Remove",fontSize=10.sp)}
-                                OutlinedButton(onClick={onGalleryForTask(onGallery,assignments.firstOrNull{it.schoolCatalogId==selected.schoolCatalogId && it.type=="coverage"} ?: selected,task,saveImage,isDone,onSaved){message=it}},modifier=Modifier.weight(1f)){Text("Gallery",fontSize=10.sp)}
+                                OutlinedButton(onClick={onGalleryForTask(onGallery,assignments.firstOrNull{it.schoolCatalogId==selected.schoolCatalogId && it.type==if(photo)"coverage" else "scanner"} ?: selected,task,saveImage,isDone,onSaved){message=it}},modifier=Modifier.weight(1f)){Text("Gallery",fontSize=10.sp)}
                                 Button(onClick={
                                     val taskSchool=assignments.firstOrNull{it.schoolCatalogId==selected.schoolCatalogId && it.type==if(photo)"coverage" else "scanner"} ?: selected
                                     if(photo) onCamera{b->runCatching{savePhoto(b,taskSchool,task)}.onSuccess{onSaved(selected,task);message="Saved locally: $it"}.onFailure{message=it.message.orEmpty()}}
