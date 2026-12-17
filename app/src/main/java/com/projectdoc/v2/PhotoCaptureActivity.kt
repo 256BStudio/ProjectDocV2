@@ -54,6 +54,7 @@ class PhotoCaptureActivity : ComponentActivity() {
                 val preview = Preview.Builder().build().also { it.setSurfaceProvider(view.surfaceProvider) }
                 val captureUseCase = ImageCapture.Builder()
                     .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                    .setJpegQuality(90)
                     .setTargetRotation(view.display.rotation)
                     .build()
                 imageCapture = captureUseCase
