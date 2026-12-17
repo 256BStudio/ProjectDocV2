@@ -86,6 +86,14 @@ class MainActivity : ComponentActivity() {
         if(result.resultCode==RESULT_OK) result.data?.getStringExtra("photo_path")?.let { photoResult?.invoke(it) }
     }
     private val gallery = registerForActivityResult(ActivityResultContracts.GetContent()) { it?.let { u -> galleryResult?.invoke(u) } }
+    private val manualScanner = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == RESULT_OK) {
+            result.data?.getStringExtra("manual_pdf_path")?.let { path -> pdfResult?.invoke(Uri.fromFile(File(path))) }
+                ?: android.widget.Toast.makeText(this, "Manual scanner did not create a PDF.", android.widget.Toast.LENGTH_LONG).show()
+        } else if (result.resultCode == RESULT_CANCELED) {
+            android.widget.Toast.makeText(this, "Scan cancelled. No file was submitted.", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
     private val driveSignIn = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == RESULT_OK) {
             runCatching { GoogleSignIn.getSignedInAccountFromIntent(result.data).getResult(ApiException::class.java) }
@@ -128,16 +136,19 @@ class MainActivity : ComponentActivity() {
                     onGallery = { cb -> galleryResult=cb; gallery.launch("image/*") },
                     onScanner = { mode,limit,cb ->
                         pdfResult=cb
-                        // Always use FULL mode so field personnel retain crop, rotate, reorder,
-                        // filters, auto-enhancement, and ML cleanup in both capture workflows.
-                        val options=GmsDocumentScannerOptions.Builder().setGalleryImportAllowed(true).setPageLimit(limit)
-                            .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
-                            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL).build()
-                        GmsDocumentScanning.getClient(options).getStartScanIntent(this)
-                            .addOnSuccessListener { scanner.launch(IntentSenderRequest.Builder(it).build()) }
-                            .addOnFailureListener { error ->
-                                android.widget.Toast.makeText(this, "Scanner could not start: ${error.localizedMessage ?: "Please try again."}", android.widget.Toast.LENGTH_LONG).show()
-                            }
+                        if (mode.equals("Manual", ignoreCase = true)) {
+                            manualScanner.launch(Intent(this, ManualDocumentCaptureActivity::class.java)
+                                .putExtra("page_limit", limit).putExtra("paper_size", "A4"))
+                        } else {
+                            val options=GmsDocumentScannerOptions.Builder().setGalleryImportAllowed(true).setPageLimit(limit)
+                                .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
+                                .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL).build()
+                            GmsDocumentScanning.getClient(options).getStartScanIntent(this)
+                                .addOnSuccessListener { scanner.launch(IntentSenderRequest.Builder(it).build()) }
+                                .addOnFailureListener { error ->
+                                    android.widget.Toast.makeText(this, "Scanner could not start: ${error.localizedMessage ?: "Please try again."}", android.widget.Toast.LENGTH_LONG).show()
+                                }
+                        }
                     },
                     savePhoto = { b,s,t -> storePhoto(b,s,t) },
                     saveImage = { u,s,t -> storeGallery(u,s,t) },
@@ -238,7 +249,7 @@ class MainActivity : ComponentActivity() {
         val filenameCategory=t.substringAfter("|",category)
         val name=fileBase(s,filenameCategory)+".pdf"
         val resizedPdf=File(cacheDir,"projectdoc_${System.currentTimeMillis()}.pdf")
-        val pfd=contentResolver.openFileDescriptor(src,"r") ?: error("Cannot open scanned PDF")
+        val pfd=if(src.scheme=="file") android.os.ParcelFileDescriptor.open(File(src.path ?: error("Missing PDF path")),android.os.ParcelFileDescriptor.MODE_READ_ONLY) else contentResolver.openFileDescriptor(src,"r") ?: error("Cannot open scanned PDF")
         val renderer=PdfRenderer(pfd)
         val dimensions=when(paperSize) { "Letter"->612 to 792; "Legal"->612 to 1008; else->595 to 842 }
         val normalized=PdfDocument()
@@ -684,7 +695,7 @@ private fun PersonnelPanel(
     savePhoto:(String,SchoolAssignment,String)->String,saveImage:(Uri,SchoolAssignment,String)->String,savePdf:(Uri,SchoolAssignment,String,String)->String,removeSubmission:(SchoolAssignment,String)->Boolean,
     isDone:(SchoolAssignment,String)->Boolean,submissionState:(SchoolAssignment,String)->String,submissionFileName:(SchoolAssignment,String)->String,onSaved:(SchoolAssignment,String)->Unit
 ) {
-    var search by remember{mutableStateOf("")};var filter by remember{mutableStateOf("All Schools")};var message by remember{mutableStateOf("")};var instructionTask by remember{mutableStateOf("")};var otherType by remember{mutableStateOf("SN")};var customOther by remember{mutableStateOf("")};var pageLimit by remember{mutableIntStateOf(20)};var paperSize by remember{mutableStateOf("A4")}
+    var search by remember{mutableStateOf("")};var filter by remember{mutableStateOf("All Schools")};var message by remember{mutableStateOf("")};var instructionTask by remember{mutableStateOf("")};var otherType by remember{mutableStateOf("SN")};var customOther by remember{mutableStateOf("")};var pageLimit by remember{mutableIntStateOf(20)};var paperSize by remember{mutableStateOf("A4")};var scannerMode by remember{mutableStateOf("Automatic")}
     val canPhoto=p.role=="coverage"||p.role=="field";val canScan=p.role=="scanner"||p.role=="field"
     val schools=assignments.filter{(p.role=="field")||(canPhoto&&it.type=="coverage")||(canScan&&it.type=="scanner")}.distinctBy{it.schoolCatalogId}
     val tasks=buildList{if(canPhoto)addAll(listOf("Package/Item","Receiving Personnel","Delivery Signage"));if(canScan)addAll(listOf("Delivery Receipt (DR)","Inspection and Acceptance Report (IAR)","Inventory Transfer Report (ITR)","Certificate of Complete Delivery (CCD)","Others"))}
@@ -713,7 +724,11 @@ private fun PersonnelPanel(
                             Row(verticalAlignment=Alignment.CenterVertically){Text(task,fontWeight=FontWeight.Black,color=Ink,modifier=Modifier.weight(1f));IconButton(onClick={instructionTask=task}){Icon(Icons.Default.Info,"Instructions",tint=Muted)}}
                             Text(if(photo)"Photo Evidence" else "Multi-page Scanned PDF",fontSize=10.sp,color=Muted)
                             if(!photo) {
-                                Text("Scanner Mode • Multi-page Scan • Crop • Rotate • Filters • Auto Enhance",fontSize=9.sp,color=Navy,fontWeight=FontWeight.SemiBold)
+                                Text("Scanner Capture Mode",fontSize=10.sp,fontWeight=FontWeight.Bold,color=Ink)
+                                Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                                    listOf("Automatic","Manual").forEach { mode -> FilterChip(scannerMode==mode,{scannerMode=mode},{Text(mode,fontSize=9.sp)}) }
+                                }
+                                Text(if(scannerMode=="Automatic") "ML Scanner • Auto capture • Crop • Rotate • Filters • Cleanup" else "Manual Camera • Capture each page • Remove last page • Build PDF",fontSize=9.sp,color=Navy,fontWeight=FontWeight.SemiBold)
                                 Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
                                     listOf(5,10,20,30).forEach { limit -> FilterChip(pageLimit==limit,{pageLimit=limit},{Text("${limit} Pages",fontSize=9.sp)}) }
                                 }
@@ -742,7 +757,7 @@ private fun PersonnelPanel(
                                 Button(onClick={
                                     val taskSchool=assignments.firstOrNull{it.schoolCatalogId==selected.schoolCatalogId && it.type==if(photo)"coverage" else "scanner"} ?: selected
                                     if(photo) onCamera{b->runCatching{savePhoto(b,taskSchool,task)}.onSuccess{onSaved(selected,task);message="Saved locally: $it"}.onFailure{message=it.message.orEmpty()}}
-                                    else onScanner("Full",pageLimit){u->
+                                    else onScanner(scannerMode,pageLimit){u->
                                         val documentName=if(task=="Others") "Others|" + (if(otherType=="Custom Task") customOther.ifBlank{"Custom Task"} else otherType) else task
                                         runCatching{savePdf(u,taskSchool,documentName,paperSize)}.onSuccess{onSaved(selected,task);message="Saved locally: $it"}.onFailure{message=it.message.orEmpty()}
                                     }
