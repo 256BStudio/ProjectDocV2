@@ -502,22 +502,57 @@ private fun IntroScreen() {
 
 @Composable
 private fun LoginScreen(u:String,onU:(String)->Unit,p:String,onP:(String)->Unit,msg:String,busy:Boolean,login:()->Unit) {
-    Surface(Modifier.fillMaxSize(),color=Canvas) { Box(Modifier.fillMaxSize().padding(22.dp),contentAlignment=Alignment.Center) {
-        Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(26.dp)).padding(24.dp)) {
-            Row(verticalAlignment=Alignment.CenterVertically) {
-                Image(painterResource(R.drawable.pd_logo),contentDescription="ProjectDoc logo",modifier=Modifier.size(58.dp).padding(3.dp))
-                Spacer(Modifier.weight(1f)); Text("Coverage and Scanned Files Management System",color=Muted,fontSize=10.sp,modifier=Modifier.width(120.dp))
+    Surface(Modifier.fillMaxSize(),color=Canvas) {
+        Column(Modifier.fillMaxSize().padding(20.dp)) {
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                    Image(painterResource(R.drawable.pd_logo),contentDescription="PD logo",
+                        modifier=Modifier.size(48.dp).background(Color(0xFFF6F3EF),RoundedCornerShape(15.dp)).padding(4.dp))
+                    Column(verticalArrangement=Arrangement.spacedBy(1.dp)) {
+                        Text("ProjectDoc",color=Ink,fontSize=15.sp,fontWeight=FontWeight.ExtraBold)
+                        Text("Adaptive Icon • 108dp",color=Muted,fontSize=10.sp)
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                Text("Coverage and Scanned Files Management System",color=Muted,fontSize=11.sp,
+                    fontWeight=FontWeight.Bold,textAlign=androidx.compose.ui.text.style.TextAlign.End,
+                    modifier=Modifier.widthIn(max=180.dp))
             }
-            Spacer(Modifier.height(24.dp)); Text("Project DOC",color=DeepNavy,fontSize=28.sp,fontWeight=FontWeight.Black)
-            Text("Workspace Login",color=Navy,fontWeight=FontWeight.Bold); Spacer(Modifier.height(8.dp)); Text(msg,color=Muted,fontSize=13.sp)
-            Spacer(Modifier.height(22.dp)); OutlinedTextField(u,onU,Modifier.fillMaxWidth(),label={Text("Username")},singleLine=true)
-            Spacer(Modifier.height(12.dp)); OutlinedTextField(p,onP,Modifier.fillMaxWidth(),label={Text("Password")},singleLine=true,visualTransformation=PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password))
-            Spacer(Modifier.height(20.dp)); Button(login,Modifier.fillMaxWidth().height(52.dp),enabled=!busy,shape=RoundedCornerShape(14.dp)) {
-                if(busy) CircularProgressIndicator(Modifier.size(18.dp),color=Color.White,strokeWidth=2.dp) else Text("Login",fontWeight=FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
+            Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(24.dp))
+                .border(1.dp,Color(0xFFD0D8E2),RoundedCornerShape(24.dp)).padding(horizontal=20.dp,vertical=24.dp)) {
+                Text("Sign In",color=Ink,fontSize=22.sp,fontWeight=FontWeight.Bold)
+                Text("Offline & Online ready • Google Drive API Sync V2",color=Muted,fontSize=12.sp,
+                    modifier=Modifier.padding(top=4.dp,bottom=18.dp))
+                Text("Username",color=Muted,fontSize=11.sp,fontWeight=FontWeight.Bold)
+                Spacer(Modifier.height(5.dp))
+                OutlinedTextField(u,onU,Modifier.fillMaxWidth(),singleLine=true,
+                    placeholder={Text("3–32 chars",fontSize=13.sp)},shape=RoundedCornerShape(12.dp),
+                    colors=OutlinedTextFieldDefaults.colors(focusedContainerColor=Color(0xFFEEF2F6),
+                        unfocusedContainerColor=Color(0xFFEEF2F6),focusedBorderColor=Navy,unfocusedBorderColor=Color(0xFFD0D8E2)))
+                Spacer(Modifier.height(12.dp))
+                Text("Password",color=Muted,fontSize=11.sp,fontWeight=FontWeight.Bold)
+                Spacer(Modifier.height(5.dp))
+                OutlinedTextField(p,onP,Modifier.fillMaxWidth(),singleLine=true,
+                    placeholder={Text("8+ characters",fontSize=13.sp)},shape=RoundedCornerShape(12.dp),
+                    visualTransformation=PasswordVisualTransformation(),
+                    keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),
+                    colors=OutlinedTextFieldDefaults.colors(focusedContainerColor=Color(0xFFEEF2F6),
+                        unfocusedContainerColor=Color(0xFFEEF2F6),focusedBorderColor=Navy,unfocusedBorderColor=Color(0xFFD0D8E2)))
+                if(msg.isNotBlank()) Text(msg,color=Muted,fontSize=11.sp,modifier=Modifier.padding(top=9.dp))
+                Spacer(Modifier.height(18.dp))
+                Button(login,Modifier.fillMaxWidth().height(44.dp),enabled=!busy,shape=RoundedCornerShape(12.dp)) {
+                    if(busy) CircularProgressIndicator(Modifier.size(18.dp),color=Color.White,strokeWidth=2.dp)
+                    else Text("Sign In",fontWeight=FontWeight.Bold,fontSize=13.sp)
+                }
+                Text("Panel opens automatically based on your assigned account role.",color=Muted,fontSize=11.sp,
+                    textAlign=androidx.compose.ui.text.style.TextAlign.Center,modifier=Modifier.fillMaxWidth().padding(top=10.dp))
             }
-            Spacer(Modifier.height(14.dp)); Text("Account registration is controlled by the administrator.",color=Muted,fontSize=12.sp)
+            Spacer(Modifier.weight(1f))
+            Text("Supabase PostgreSQL • GitHub Actions APK • Drive V2",color=Muted,fontSize=10.sp,
+                textAlign=androidx.compose.ui.text.style.TextAlign.Center,modifier=Modifier.fillMaxWidth().padding(bottom=4.dp))
         }
-    } }
+    }
 }
 
 @Composable
@@ -550,13 +585,7 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
     }
     LaunchedEffect(Unit) { runCatching { SupabaseApi.adminOverview(token) }.onSuccess{metrics=it}.onFailure{setNotice(it.message.orEmpty())}; runCatching{SupabaseApi.personnel(token)}.onSuccess{people=it}.onFailure{setNotice(it.message.orEmpty())}; runCatching{SupabaseApi.adminFiles(token)}.onSuccess{files=it}.onFailure{setNotice(it.message.orEmpty())}; runCatching{SupabaseApi.adminAssignments(token)}.onSuccess{activeAssignments=it}.onFailure{setNotice(it.message.orEmpty())} }
     Column(Modifier.fillMaxSize().background(Canvas)) {
-        Column(Modifier.fillMaxWidth().background(DeepNavy,RoundedCornerShape(bottomStart=24.dp,bottomEnd=24.dp)).padding(18.dp)) {
-            Row(verticalAlignment=Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)){Text("ADMIN PANEL",color=Color(0xFFB9CBE5),fontSize=10.sp,fontWeight=FontWeight.Bold);Text("Welcome, Project Admin",color=Color.White,fontSize=21.sp,fontWeight=FontWeight.Bold);Text("Manage Personnel, Assign Projects, View School Files",color=Color(0xFFD7E2F2),fontSize=11.sp)}
-                IconButton(onClick=signOut){Icon(Icons.Default.Logout,"Sign Out",tint=Color.White)}
-            }
-            Row(verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(8.dp).background(if(online)Green else Red,RoundedCornerShape(50)));Spacer(Modifier.width(7.dp));Text(if(online)"Online" else "Offline",color=Color.White,fontSize=11.sp)}
-        }
+        ProjectHeader("Admin Panel","Welcome, Project Admin","Manage Personnel, Assign Projects, View School Files",online,signOut)
         when(tab) {
             "Overview" -> LazyColumn(Modifier.weight(1f).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                 item{Text("Admin Control Center",color=Ink,fontSize=21.sp,fontWeight=FontWeight.Bold)}
@@ -576,7 +605,7 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
                     if(group.any{it.type.equals("scanner",true)}) required.addAll(listOf("Delivery Receipt (DR)","Inspection and Acceptance Report (IAR)","Inventory Transfer Report (ITR)","Certificate of Complete Delivery (CCD)","Others"))
                     val uploaded=files.filter{it.project==school.project&&it.lot==school.lot&&it.schoolId==school.schoolId}.map{it.category}
                     val complete=required.isNotEmpty()&&required.all{task->uploaded.any{category->category.equals(task,true)||(task=="Others"&&category.startsWith("Others",true))}}
-                    Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(13.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                    Column(Modifier.fillMaxWidth().background(Color(0xFFEEF2F6),RoundedCornerShape(12.dp)).border(1.dp,Color(0xFFD0D8E2),RoundedCornerShape(12.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
                         Text("${school.schoolId} - ${school.schoolName}",fontWeight=FontWeight.Bold,color=Ink,fontSize=12.sp)
                         Text("${school.project} - ${school.lot} • ${school.region} • ${school.division}",fontSize=10.sp,color=Muted)
                         Text(if(complete)"Completed" else "In Progress",color=if(complete)Green else Red,fontWeight=FontWeight.Bold,fontSize=11.sp)
@@ -707,10 +736,8 @@ private fun PersonnelPanel(
     }
     val visibleSchools=shown.drop(page*20).take(20)
     Column(Modifier.fillMaxSize().background(Canvas)) {
-        Column(Modifier.fillMaxWidth().background(DeepNavy,RoundedCornerShape(bottomStart=24.dp,bottomEnd=24.dp)).padding(17.dp)){
-            Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("FIELD OPERATIONS",color=Color(0xFFB9CBE5),fontSize=10.sp,fontWeight=FontWeight.Bold);Text("Welcome, ${p.displayName}",color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold);Text("Tasks Summary, View Assigned Schools, Capture and Upload Assigned Tasks",color=Color(0xFFD7E2F2),fontSize=10.sp)};IconButton(onClick=onSignOut){Icon(Icons.Default.Logout,"Sign Out",tint=Color.White)}}
-            Row(verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(8.dp).background(if(online)Green else Red,RoundedCornerShape(50.dp)));Spacer(Modifier.width(6.dp));Text(if(online)"Online" else "Offline",color=Color.White,fontSize=11.sp);Spacer(Modifier.weight(1f));Text("$pending File(s) Waiting",color=Color.White,fontSize=11.sp)}
-        }
+        if(tab!="Work") ProjectHeader("Field Operations","Welcome, ${p.displayName}","Tasks Summary, View Assigned Schools, Capture and Upload Assigned Tasks",online,onSignOut,
+            trailingText=if(pending>0) "$pending File(s) Waiting" else null)
         if(tab=="Work"&&selected!=null){
             Column(Modifier.weight(1f)){
                 Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically){IconButton(onClick={setTab("Assigned Schools")}){Icon(Icons.Default.ArrowBack,"Back")};Column{Text(selected.schoolId,color=Muted,fontSize=10.sp);Text(selected.schoolName,fontWeight=FontWeight.Bold,color=Ink);Text("${selected.project} - ${selected.lot} • ${selected.division}",fontSize=10.sp,color=Muted)}}
@@ -815,6 +842,46 @@ private fun onGalleryForTask(
 }
 
 @Composable
+private fun ProjectHeader(kicker:String,welcome:String,subtitle:String,online:Boolean,onSignOut:()->Unit,trailingText:String?=null) {
+    Surface(
+        modifier=Modifier.fillMaxWidth().padding(start=12.dp,end=12.dp,top=12.dp,bottom=6.dp),
+        color=Color.White,shape=RoundedCornerShape(24.dp),
+        border=androidx.compose.foundation.BorderStroke(1.dp,Color(0xFFD0D8E2))
+    ) {
+        Column(Modifier.padding(horizontal=15.dp,vertical=13.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Row(Modifier.weight(1f),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)) {
+                    Image(painterResource(R.drawable.pd_logo),contentDescription="PD",
+                        modifier=Modifier.size(26.dp).background(Color(0xFFF6F3EF),RoundedCornerShape(8.dp)).padding(2.dp))
+                    Text(kicker.uppercase(),color=Navy,fontSize=11.sp,fontWeight=FontWeight.Bold,letterSpacing=0.5.sp)
+                }
+                TextButton(onClick=onSignOut,contentPadding=PaddingValues(horizontal=8.dp,vertical=3.dp)) {
+                    Icon(Icons.Default.Logout,contentDescription=null,tint=Muted,modifier=Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Sign Out",color=Ink,fontSize=11.sp,fontWeight=FontWeight.Bold)
+                }
+            }
+            Row(verticalAlignment=Alignment.Bottom) {
+                Column(Modifier.weight(1f)) {
+                    Text(welcome,color=Ink,fontSize=17.sp,fontWeight=FontWeight.Bold)
+                    Text(subtitle,color=Muted,fontSize=10.sp,fontStyle=androidx.compose.ui.text.font.FontStyle.Italic,lineHeight=13.sp)
+                }
+                Surface(color=Color(0xFFEEF2F6),shape=RoundedCornerShape(999.dp),
+                    border=androidx.compose.foundation.BorderStroke(1.dp,Color(0xFFD0D8E2))) {
+                    Row(Modifier.padding(horizontal=10.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically) {
+                        Box(Modifier.size(8.dp).background(if(online)Green else Red,RoundedCornerShape(50.dp)))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if(online)"Online" else "Offline",color=Ink,fontSize=11.sp,fontWeight=FontWeight.Bold)
+                    }
+                }
+            }
+            if(!trailingText.isNullOrBlank()) Text(trailingText,color=Muted,fontSize=10.sp,
+                fontStyle=androidx.compose.ui.text.font.FontStyle.Italic)
+        }
+    }
+}
+
+@Composable
 private fun CatalogChoice(label:String,selected:String,options:List<String>,enabled:Boolean,onSelect:(String)->Unit) {
     var expanded by remember(label,selected) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
@@ -836,11 +903,16 @@ private fun CatalogChoice(label:String,selected:String,options:List<String>,enab
 }
 
 @Composable private fun Metric(label:String,value:String,modifier:Modifier=Modifier){
-    Column(modifier.background(Color.White,RoundedCornerShape(15.dp)).padding(13.dp)){Text(value,color=DeepNavy,fontWeight=FontWeight.Black,fontSize=23.sp);Text(label,color=Muted,fontSize=10.sp)}
+    Column(modifier.background(Color(0xFFEEF2F6),RoundedCornerShape(18.dp))
+        .border(1.dp,Color(0xFFD0D8E2),RoundedCornerShape(18.dp)).padding(11.dp)) {
+        Text(value,color=Ink,fontWeight=FontWeight.ExtraBold,fontSize=23.sp)
+        Text(label,color=Muted,fontSize=10.sp,lineHeight=13.sp)
+    }
 }
 @Composable private fun Heading(text:String){Text(text,color=Ink,fontWeight=FontWeight.Bold,fontSize=16.sp)}
 @Composable private fun PersonRow(p:DocProfile,onToggle:(()->Unit)?=null,onRemove:(()->Unit)?=null,onClear:(()->Unit)?=null,onEdit:(()->Unit)?=null){
-    Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(13.dp)).padding(11.dp)){
+    Column(Modifier.fillMaxWidth().background(Color(0xFFEEF2F6),RoundedCornerShape(12.dp))
+        .border(1.dp,Color(0xFFD0D8E2),RoundedCornerShape(12.dp)).padding(11.dp)){
         Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(p.displayName,fontWeight=FontWeight.Bold,color=Ink,fontSize=12.sp);Text("@${p.username}",color=Muted,fontSize=10.sp)};Text(p.role.uppercase(),color=Navy,fontWeight=FontWeight.Bold,fontSize=10.sp)}
         Row(verticalAlignment=Alignment.CenterVertically){Text(if(p.active)"Active" else "Inactive",color=if(p.active)Green else Red,fontSize=10.sp,modifier=Modifier.weight(1f));if(onEdit!=null)TextButton(onClick=onEdit){Text("Edit")};if(onClear!=null)TextButton(onClick=onClear){Text("Clear Assignments")};if(onToggle!=null)TextButton(onClick=onToggle){Text(if(p.active)"Disable" else "Enable")};if(onRemove!=null)TextButton(onClick=onRemove){Text("Remove",color=Red)}}
     }
