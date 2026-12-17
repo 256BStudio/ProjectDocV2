@@ -125,6 +125,30 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                         .put("drive_folder_id", folderId).put("drive_folder_path", folderPath)
                         .put("local_uri", localUri).put("file_size_bytes", bytes.size).put("sync_status", "synced")
                     val submissionId = submissionExists(driveFileId, supabaseToken) ?: insertSubmission(submission, supabaseToken)
+                    val stillQueued=synchronized(ProjectDocQueueLock.lock) {
+                        val latest=JSONArray(prefs.getString("pending_files","[]"))
+                        val next=JSONArray()
+                        var found=false
+                        for(j in 0 until latest.length()) {
+                            val current=latest.getJSONObject(j)
+                            if(current.optString("local_uri")==localUri) {
+                                current.put("submission_id",submissionId)
+                                current.put("drive_file_id",driveFileId)
+                                current.put("drive_web_url",driveUrl)
+                                current.put("drive_folder_id",folderId)
+                                current.put("drive_folder_path",folderPath)
+                                found=true
+                            }
+                            next.put(current)
+                        }
+                        prefs.edit().putString("pending_files",next.toString()).commit()
+                        found
+                    }
+                    if(!stillQueued) {
+                        deleteDriveFile(driveFileId,googleToken)
+                        markSubmissionDeleted(submissionId,supabaseToken)
+                        continue
+                    }
                     saveCompleted(item, submissionId, driveFileId, driveUrl, folderId, folderPath)
                 } catch (e: UserRecoverableAuthException) {
                     throw e
