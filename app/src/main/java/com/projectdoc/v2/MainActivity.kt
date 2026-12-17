@@ -72,15 +72,16 @@ class MainActivity : ComponentActivity() {
                     onGallery = { cb -> galleryResult=cb; gallery.launch("image/*") },
                     onScanner = { cb ->
                         pdfResult=cb
-                        val options=GmsDocumentScanningOptions.Builder().setGalleryImportAllowed(true).setPageLimit(30)
-                            .setResultFormats(GmsDocumentScanningOptions.RESULT_FORMAT_PDF)
-                            .setScannerMode(GmsDocumentScanningOptions.SCANNER_MODE_FULL).build()
+                        val options=GmsDocumentScannerOptions.Builder().setGalleryImportAllowed(true).setPageLimit(30)
+                            .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
+                            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL).build()
                         GmsDocumentScanning.getClient(options).getStartScanIntent(this)
                             .addOnSuccessListener { scanner.launch(IntentSenderRequest.Builder(it).build()) }
                     },
                     savePhoto = { b,s,t -> storePhoto(b,s,t) },
                     saveImage = { u,s,t -> storeGallery(u,s,t) },
-                    savePdf = { u,s,t -> storePdf(u,s,t) },\n                    removeSubmission = { s,t -> removePending(s,t) }
+                    savePdf = { u,s,t -> storePdf(u,s,t) },
+                    removeSubmission = { s,t -> removePending(s,t) }
                 )
             }
         }
@@ -138,10 +139,11 @@ class MainActivity : ComponentActivity() {
 private fun ProjectDocApp(
     prefs:android.content.SharedPreferences,
     onCamera:(((Bitmap)->Unit)->Unit), onGallery:(((Uri)->Unit)->Unit), onScanner:(((Uri)->Unit)->Unit),
-    savePhoto:(Bitmap,SchoolAssignment,String)->String, saveImage:(Uri,SchoolAssignment,String)->String, savePdf:(Uri,SchoolAssignment,String)->String
+    savePhoto:(Bitmap,SchoolAssignment,String)->String, saveImage:(Uri,SchoolAssignment,String)->String, savePdf:(Uri,SchoolAssignment,String)->String, removeSubmission:(SchoolAssignment,String)->Boolean
 ) {
     var profile by remember { mutableStateOf(SupabaseApi.parseProfile(prefs.getString("profile",null).orEmpty())) }
-    var token by remember { mutableStateOf(prefs.getString("access_token","").orEmpty()) }\n    var refreshToken by remember { mutableStateOf(prefs.getString("refresh_token","").orEmpty()) }
+    var token by remember { mutableStateOf(prefs.getString("access_token","").orEmpty()) }
+    var refreshToken by remember { mutableStateOf(prefs.getString("refresh_token","").orEmpty()) }
     var username by remember { mutableStateOf("") }; var password by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("Sign in using the account issued by your Project DOC administrator.") }
     var busy by remember { mutableStateOf(false) }; var tab by remember { mutableStateOf("Overview") }
@@ -294,7 +296,7 @@ private fun PersonnelPanel(
     p:DocProfile,assignments:List<SchoolAssignment>,online:Boolean,pending:Int,tab:String,setTab:(String)->Unit,
     selected:SchoolAssignment?,select:(SchoolAssignment)->Unit,onSignOut:()->Unit,
     onCamera:(((Bitmap)->Unit)->Unit),onGallery:(((Uri)->Unit)->Unit),onScanner:(((Uri)->Unit)->Unit),
-    savePhoto:(Bitmap,SchoolAssignment,String)->String,saveImage:(Uri,SchoolAssignment,String)->String,savePdf:(Uri,SchoolAssignment,String)->String,
+    savePhoto:(Bitmap,SchoolAssignment,String)->String,saveImage:(Uri,SchoolAssignment,String)->String,savePdf:(Uri,SchoolAssignment,String)->String,removeSubmission:(SchoolAssignment,String)->Boolean,
     isDone:(SchoolAssignment,String)->Boolean,onSaved:(SchoolAssignment,String)->Unit
 ) {
     var search by remember{mutableStateOf("")};var filter by remember{mutableStateOf("All Schools")};var message by remember{mutableStateOf("")}
