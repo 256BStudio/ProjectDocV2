@@ -684,7 +684,7 @@ private fun PersonnelPanel(
     savePhoto:(String,SchoolAssignment,String)->String,saveImage:(Uri,SchoolAssignment,String)->String,savePdf:(Uri,SchoolAssignment,String,String)->String,removeSubmission:(SchoolAssignment,String)->Boolean,
     isDone:(SchoolAssignment,String)->Boolean,submissionState:(SchoolAssignment,String)->String,submissionFileName:(SchoolAssignment,String)->String,onSaved:(SchoolAssignment,String)->Unit
 ) {
-    var search by remember{mutableStateOf("")};var filter by remember{mutableStateOf("All Schools")};var message by remember{mutableStateOf("")};var otherType by remember{mutableStateOf("SN")};var customOther by remember{mutableStateOf("")};var pageLimit by remember{mutableIntStateOf(20)};var paperSize by remember{mutableStateOf("A4")}
+    var search by remember{mutableStateOf("")};var filter by remember{mutableStateOf("All Schools")};var message by remember{mutableStateOf("")};var instructionTask by remember{mutableStateOf("")};var otherType by remember{mutableStateOf("SN")};var customOther by remember{mutableStateOf("")};var pageLimit by remember{mutableIntStateOf(20)};var paperSize by remember{mutableStateOf("A4")}
     val canPhoto=p.role=="coverage"||p.role=="field";val canScan=p.role=="scanner"||p.role=="field"
     val schools=assignments.filter{(p.role=="field")||(canPhoto&&it.type=="coverage")||(canScan&&it.type=="scanner")}.distinctBy{it.schoolCatalogId}
     val tasks=buildList{if(canPhoto)addAll(listOf("Package/Item","Receiving Personnel","Delivery Signage"));if(canScan)addAll(listOf("Delivery Receipt (DR)","Inspection and Acceptance Report (IAR)","Inventory Transfer Report (ITR)","Certificate of Complete Delivery (CCD)","Others"))}
@@ -710,7 +710,7 @@ private fun PersonnelPanel(
                         val photo=task=="Package/Item"||task=="Receiving Personnel"||task=="Delivery Signage"
                         val complete=isDone(selected,task)
                         Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(14.dp)).padding(12.dp)){
-                            Row(verticalAlignment=Alignment.CenterVertically){Text(task,fontWeight=FontWeight.Black,color=Ink,modifier=Modifier.weight(1f));Icon(Icons.Default.Info,"Instructions",tint=Muted)}
+                            Row(verticalAlignment=Alignment.CenterVertically){Text(task,fontWeight=FontWeight.Black,color=Ink,modifier=Modifier.weight(1f));IconButton(onClick={instructionTask=task}){Icon(Icons.Default.Info,"Instructions",tint=Muted)}}
                             Text(if(photo)"Photo Evidence" else "Multi-page Scanned PDF",fontSize=10.sp,color=Muted)
                             if(!photo) {
                                 Text("Scanner Mode • Multi-page Scan • Crop • Rotate • Filters • Auto Enhance",fontSize=9.sp,color=Navy,fontWeight=FontWeight.SemiBold)
@@ -774,6 +774,19 @@ private fun PersonnelPanel(
                 item{Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text("Page ${page+1} of ${maxOf(1,(shown.size+19)/20)}",color=Muted,fontSize=10.sp);Row{TextButton(onClick={page=(page-1).coerceAtLeast(0)},enabled=page>0){Text("Previous")};TextButton(onClick={page=(page+1).coerceAtMost(((shown.size-1).coerceAtLeast(0))/20)},enabled=(page+1)*20<shown.size){Text("Next")}}}}
                 if(shown.isEmpty())item{Text("No assigned schools match this search.",color=Muted)}
             }
+        }
+        if(instructionTask.isNotBlank()) {
+            val instruction=when(instructionTask) {
+                "Package/Item" -> "Capture a clear landscape photo of the delivered packages, boxes, or equipment. Keep labels and the delivered items visible."
+                "Receiving Personnel" -> "Capture the receiving personnel at the delivery location. Make sure the person and handover context are clearly visible."
+                "Delivery Signage" -> "Capture the delivery location signage so the school or delivery site can be identified."
+                "Delivery Receipt (DR)" -> "Scan every page of the signed Delivery Receipt. Check page order, crop edges, and text readability before saving."
+                "Inspection and Acceptance Report (IAR)" -> "Scan every page of the Inspection and Acceptance Report, including signatures and attachments."
+                "Inventory Transfer Report (ITR)" -> "Scan every page of the Inventory Transfer Report and verify that all item details are readable."
+                "Certificate of Complete Delivery (CCD)" -> "Scan the complete Certificate of Complete Delivery, including all pages and signatures."
+                else -> "Choose the correct document type, scan all required pages, and check page order and readability before saving. You may add multiple files under Others."
+            }
+            AlertDialog(onDismissRequest={instructionTask=""},title={Text(instructionTask)},text={Text(instruction)},confirmButton={TextButton(onClick={instructionTask=""}){Text("Got It")}})
         }
         NavigationBar(containerColor=Color.White){listOf("Overview","Assigned Schools","Work").forEach{v->NavigationBarItem(tab==v,{if(v!="Work"||selected!=null)setTab(v)},icon={Icon(when(v){"Overview"->Icons.Default.Dashboard;"Assigned Schools"->Icons.Default.School;else->Icons.Default.Work},v)},label={Text(v,fontSize=9.sp)})}}
     }
