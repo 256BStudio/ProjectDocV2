@@ -266,14 +266,14 @@ object SupabaseApi {
 
     suspend fun adminOverview(token: String): JSONObject {
         val profiles = JSONArray(execute(request("/rest/v1/profiles?select=id&is_active=eq.true&role=neq.admin", token)))
-        val assignments = JSONArray(execute(request("/rest/v1/assignments?select=id,school_catalog_id,school_catalog(lot_name)&is_active=eq.true", token)))
+        val assignments = JSONArray(execute(request("/rest/v1/assignments?select=id,school_catalog_id,school_catalog(project_name,lot_name)&is_active=eq.true", token)))
         val submissions = JSONArray(execute(request("/rest/v1/submissions?select=id,drive_file_id,review_status,sync_status&deleted_at=is.null", token)))
         val uniqueSchools = mutableSetOf<Long>()
         val uniqueLots = mutableSetOf<String>()
         for (i in 0 until assignments.length()) {
             val row = assignments.getJSONObject(i)
             uniqueSchools += row.optLong("school_catalog_id")
-            row.optJSONObject("school_catalog")?.optString("lot_name")?.takeIf { it.isNotBlank() }?.let { uniqueLots += it }
+            row.optJSONObject("school_catalog")?.let { school -> val project=school.optString("project_name"); val lot=school.optString("lot_name"); if(lot.isNotBlank()) uniqueLots += "$project|$lot" }
         }
         var uploaded=0
         var pendingReview=0
