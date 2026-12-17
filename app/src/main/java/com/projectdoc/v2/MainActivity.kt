@@ -211,8 +211,10 @@ private fun ProjectDocApp(
     var assignments by remember { mutableStateOf(emptyList<SchoolAssignment>()) }
     var selectedSchool by remember { mutableStateOf<SchoolAssignment?>(null) }
     var done by remember { mutableStateOf(buildSet {
-        val queue=JSONArray(prefs.getString("pending_files","[]"))
-        for(i in 0 until queue.length()) { val row=queue.getJSONObject(i); val sid=row.optLong("school_catalog_id"); val task=row.optString("task"); if(sid>0 && task.isNotBlank()) add("$sid:$task") }
+        listOf("pending_files","completed_files").forEach { key ->
+            val queue=JSONArray(prefs.getString(key,"[]"))
+            for(i in 0 until queue.length()) { val row=queue.getJSONObject(i); val sid=row.optLong("school_catalog_id"); val task=row.optString("task"); if(sid>0 && task.isNotBlank()) add("$sid:$task") }
+        }
     }) }
     var pending by remember { mutableIntStateOf(JSONArray(prefs.getString("pending_files","[]")).length()) }
     val scope= rememberCoroutineScope()
