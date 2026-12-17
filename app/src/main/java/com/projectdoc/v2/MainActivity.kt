@@ -142,7 +142,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun clean(s:String)=s.trim().replace(Regex("[^A-Za-z0-9 ._-]"),"").replace(Regex("\\s+")," ")
-    private fun fileBase(s:SchoolAssignment,t:String):String { val category=when(t) { "Delivery Receipt (DR)"->"DR"; "Inspection and Acceptance Report (IAR)"->"IAR"; "Inventory Transfer Report (ITR)"->"ITR"; "Certificate of Complete Delivery (CCD)"->"CCD"; "Package/Item"->"Package Item"; else->t }; return "${clean(category)} ${clean(s.project)}_${clean(s.project)}_${clean(s.schoolId)}_${clean(s.schoolName)}" }
+    private fun fileBase(s:SchoolAssignment,t:String):String { val category=when(t) { "Delivery Receipt (DR)"->"DR"; "Inspection and Acceptance Report (IAR)"->"IAR"; "Inventory Transfer Report (ITR)"->"ITR"; "Certificate of Complete Delivery (CCD)"->"CCD"; "Package/Item"->"Package Item"; else->t }; return "${clean(category)} ${clean(s.project)}_${clean(s.project)}_${clean(s.project)}_${clean(s.schoolId)}_${clean(s.schoolName)}" }
     private fun addPending(s:SchoolAssignment,t:String,name:String,mime:String,uri:String) = synchronized(ProjectDocQueueLock.lock) {
         val a=JSONArray(prefs.getString("pending_files","[]"))
         a.put(JSONObject().put("assignment_id",s.id).put("uploaded_by",SupabaseApi.parseProfile(prefs.getString("profile","").orEmpty())?.id.orEmpty())
@@ -194,7 +194,7 @@ class MainActivity : ComponentActivity() {
         val values=ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME,name)
             put(MediaStore.Images.Media.MIME_TYPE,"image/jpeg")
-            put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/ProjectDocV2/${clean(s.project)}/${clean(s.lot)}/${clean(s.region)}/${clean(s.division)}/${clean(s.schoolId)}_${clean(s.schoolName)}/PHOTO COVERAGE")
+            put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/ProjectDocV2/${clean(s.project)}/${clean(s.lot)}/${clean(s.region)}/${clean(s.division)}/${clean(s.project)}_${clean(s.schoolId)}_${clean(s.schoolName)}/PHOTO COVERAGE")
             put(MediaStore.Images.Media.IS_PENDING,1)
         }
         val uri=contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values) ?: error("Cannot create photo")
@@ -208,7 +208,7 @@ class MainActivity : ComponentActivity() {
     }
     private fun storeGallery(src:Uri,s:SchoolAssignment,t:String):String {
         val name=fileBase(s,t)+".jpg"
-        val values=ContentValues().apply { put(MediaStore.Images.Media.DISPLAY_NAME,name); put(MediaStore.Images.Media.MIME_TYPE,"image/jpeg"); put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/ProjectDocV2/${clean(s.project)}/${clean(s.schoolId)}_${clean(s.schoolName)}"); put(MediaStore.Images.Media.IS_PENDING,1) }
+        val values=ContentValues().apply { put(MediaStore.Images.Media.DISPLAY_NAME,name); put(MediaStore.Images.Media.MIME_TYPE,"image/jpeg"); put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/ProjectDocV2/${clean(s.project)}/${clean(s.project)}_${clean(s.schoolId)}_${clean(s.schoolName)}"); put(MediaStore.Images.Media.IS_PENDING,1) }
         val dest=contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values) ?: error("Cannot create photo")
         val bitmap=contentResolver.openInputStream(src)?.use { BitmapFactory.decodeStream(it) } ?: error("Cannot decode selected image")
         val compressed=ByteArrayOutputStream()
@@ -267,7 +267,7 @@ class MainActivity : ComponentActivity() {
             renderer.close()
             pfd.close()
         }
-        val relativePath="Documents/ProjectDocV2/${clean(s.project)}/${clean(s.lot)}/${clean(s.region)}/${clean(s.division)}/${clean(s.schoolId)}_${clean(s.schoolName)}/SCANNED DOCUMENTS"
+        val relativePath="Documents/ProjectDocV2/${clean(s.project)}/${clean(s.lot)}/${clean(s.region)}/${clean(s.division)}/${clean(s.project)}_${clean(s.schoolId)}_${clean(s.schoolName)}/SCANNED DOCUMENTS"
         val values=ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME,name)
             put(MediaStore.MediaColumns.MIME_TYPE,"application/pdf")
