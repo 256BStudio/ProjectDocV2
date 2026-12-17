@@ -310,7 +310,7 @@
       <div class="login-top-bar">
         <div style="display:flex;align-items:center;gap:10px;">
           <div class="pd-icon">
-            <img class="pd-logo-img" src="241.jpg" alt="PD App Icon" />
+            <img class="pd-logo-img" src="241.svg" alt="PD App Icon" />
           </div>
           <div>
             <div style="font-weight:800;font-size:15px;">ProjectDoc</div>
@@ -573,6 +573,18 @@
       const wrap = document.getElementById('app-header-wrap');
       if (state.tab === 'work' && state.role !== 'admin') {
         const s = state.schools.find(x => x.id === state.selectedSchoolId) || state.schools[0];
+        if (!s) {
+          wrap.innerHTML = `
+            <div class="app-header">
+              <div class="header-row">
+                <button class="btn btn-tonal btn-sm" onclick="switchTab('schools')">← Assigned Schools</button>
+                <span class="badge badge-amber">No School Selected</span>
+              </div>
+              <div class="header-title" style="margin-top:8px;">No Assigned School</div>
+              <div class="header-sub">Choose an assigned school to open its work panel.</div>
+            </div>`;
+          return;
+        }
         const c = getCounts(s);
         let done = c.pDone, total = c.pTotal;
         if (state.role === 'scanner') { done = c.sDone; total = c.sTotal; }
@@ -602,7 +614,7 @@
           <div class="header-row">
             <div style="display:flex;align-items:center;gap:7px;">
               <div class="pd-icon" style="width:26px;height:26px;border-radius:8px;padding:2px;">
-                <img class="pd-logo-img" src="241.jpg" alt="PD" />
+                <img class="pd-logo-img" src="241.svg" alt="PD" />
               </div>
               <span class="header-kicker">${kicker}</span>
             </div>
