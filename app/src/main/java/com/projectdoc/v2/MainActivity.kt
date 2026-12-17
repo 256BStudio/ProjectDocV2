@@ -463,7 +463,7 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
 private fun PersonnelPanel(
     p:DocProfile,assignments:List<SchoolAssignment>,online:Boolean,pending:Int,driveAccount:String,onConnectDrive:()->Unit,tab:String,setTab:(String)->Unit,
     selected:SchoolAssignment?,select:(SchoolAssignment)->Unit,onSignOut:()->Unit,
-    onCamera:(((String)->Unit)->Unit),onGallery:(((Uri)->Unit)->Unit),onScanner:(((Uri)->Unit)->Unit),
+    onCamera:(((String)->Unit)->Unit),onGallery:(((Uri)->Unit)->Unit),onScanner:((String,Int,(Uri)->Unit)->Unit),
     savePhoto:(String,SchoolAssignment,String)->String,saveImage:(Uri,SchoolAssignment,String)->String,savePdf:(Uri,SchoolAssignment,String)->String,removeSubmission:(SchoolAssignment,String)->Boolean,
     isDone:(SchoolAssignment,String)->Boolean,onSaved:(SchoolAssignment,String)->Unit
 ) {
