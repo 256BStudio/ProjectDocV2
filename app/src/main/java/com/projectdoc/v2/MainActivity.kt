@@ -679,6 +679,7 @@ class MainActivity : ComponentActivity() {
 
         return JSONObject().put("profile", profileJson).put("isOnline", networkAvailable())
             .put("driveConnected", prefs.getString("drive_account", "").orEmpty().isNotBlank())
+            .put("introPlayed", prefs.getBoolean("intro_seen", false))
             .put("accounts", accountsJson).put("schools", schoolsJson).put("files", filesJson)
             .put("offlineQueue", queueJson).put("activeAssignments", assignmentsJson)
             .put("metrics", webMetrics).put("catalog", catalogJson).put("pendingCount", pendingRows.length())
@@ -719,7 +720,8 @@ class MainActivity : ComponentActivity() {
             if (raw.isNotBlank()) {
                 return runCatching {
                     JSONObject(raw).put("isOnline", networkAvailable())
-                        .put("driveConnected", prefs.getString("drive_account", "").orEmpty().isNotBlank()).toString()
+                        .put("driveConnected", prefs.getString("drive_account", "").orEmpty().isNotBlank())
+                        .put("introPlayed", prefs.getBoolean("intro_seen", false)).toString()
                 }.getOrElse { buildWebSnapshot().toString() }
             }
             return buildWebSnapshot().toString()
@@ -759,6 +761,10 @@ class MainActivity : ComponentActivity() {
                 .remove("cached_assignments").remove("web_snapshot_cache").apply()
             pushWebSnapshot(persist = false)
             webMessage("Signed out.")
+        }
+
+        @JavascriptInterface fun markIntroSeen() {
+            prefs.edit().putBoolean("intro_seen", true).apply()
         }
 
         @JavascriptInterface fun refresh() {
