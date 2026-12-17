@@ -943,6 +943,12 @@
 
     function fieldWorkHTML() {
       const s = state.schools.find(x => x.id === state.selectedSchoolId) || state.schools[0];
+      if (!s) return `
+        <div class="curved-box">
+          <div class="box-title" style="margin-bottom:6px;">No Assigned School</div>
+          <div class="item-sub" style="margin-bottom:12px;">Choose an assigned school to open its work panel.</div>
+          <button class="btn btn-primary" onclick="switchTab('schools')">View Assigned Schools</button>
+        </div>`;
       let html = '';
 
       if (state.role === 'coverage' || state.role === 'field') {
