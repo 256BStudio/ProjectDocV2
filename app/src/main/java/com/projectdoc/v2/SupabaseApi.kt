@@ -18,6 +18,7 @@ data class SchoolAssignment(
 )
 data class SchoolOption(val id: Long, val project: String, val lot: String, val region: String, val division: String, val sid: String, val name: String)
 data class AdminFile(val id:String,val category:String,val fileName:String,val mimeType:String,val driveUrl:String,val reviewStatus:String,val submittedAt:String,val project:String,val lot:String,val schoolId:String,val schoolName:String,val region:String,val division:String,val uploader:String)
+data class AdminAssignment(val id:String,val profileId:String,val displayName:String,val username:String,val role:String,val type:String,val project:String,val lot:String,val region:String,val division:String,val schoolId:String,val schoolName:String)
 data class LoginResult(val accessToken: String, val refreshToken: String, val profile: DocProfile)
 
 object SupabaseApi {
@@ -111,6 +112,22 @@ object SupabaseApi {
         }
     }
 
+    suspend fun adminAssignments(token: String): List<AdminAssignment> {
+        val path="/rest/v1/assignments?select=id,assigned_to,assignment_type,profiles!assignments_assigned_to_fkey(display_name,username,role),school_catalog(project_name,lot_name,region,division,school_id,school_name)&is_active=eq.true&order=created_at.desc&limit=500"
+        val rows=JSONArray(execute(request(path,token)))
+        return buildList {
+            for(i in 0 until rows.length()) {
+                val row=rows.getJSONObject(i)
+                val person=row.optJSONObject("profiles") ?: JSONObject()
+                val school=row.optJSONObject("school_catalog") ?: JSONObject()
+                add(AdminAssignment(row.optString("id"),row.optString("assigned_to"),person.optString("display_name"),
+                    person.optString("username"),person.optString("role"),row.optString("assignment_type"),
+                    school.optString("project_name"),school.optString("lot_name"),school.optString("region"),
+                    school.optString("division"),school.optString("school_id"),school.optString("school_name")))
+            }
+        }
+    }
+
     suspend fun adminFiles(token: String): List<AdminFile> {
         val path="/rest/v1/submissions?select=id,category,file_name,mime_type,drive_web_url,review_status,submitted_at,profiles!submissions_uploaded_by_fkey(display_name,username),assignments(school_catalog(project_name,lot_name,region,division,school_id,school_name))&deleted_at=is.null&order=submitted_at.desc&limit=300"
         val rows=JSONArray(execute(request(path,token)))
@@ -161,10 +178,12 @@ object SupabaseApi {
                 return JSONObject(execute(request("/functions/v1/manage-field-user",token,"POST",body.toString())))
             }
             "remove_assignments" -> {
+                val assignmentId = action.optString("assignment_id")
                 val id = action.optString("profile_id")
                 val school = action.optLong("school_catalog_id", 0L)
-                val suffix = if (school > 0) "&school_catalog_id=eq.$school" else ""
-                execute(request("/rest/v1/assignments?assigned_to=eq.$id$suffix", token, "PATCH", JSONObject().put("is_active", false).toString()))
+                val path = if (assignmentId.isNotBlank()) "/rest/v1/assignments?id=eq.$assignmentId"
+                    else "/rest/v1/assignments?assigned_to=eq.$id" + if (school > 0) "&school_catalog_id=eq.$school" else ""
+                execute(request(path, token, "PATCH", JSONObject().put("is_active", false).toString()))
                 return JSONObject().put("success", true)
             }
             "assign_schools" -> {
