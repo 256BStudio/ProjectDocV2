@@ -267,7 +267,7 @@
     }
     .toast.show { opacity: 1; }
   
-    /* Native Android WebView: preserve the preview shell; hide desktop-only controls. */
+    /* Android WebView: preserve the reference components and use the phone viewport. */
     html, body { width:100%; height:100%; min-height:100%; margin:0; padding:0; overflow:hidden; }
     body { display:block; align-items:stretch; background:var(--bg-surface); }
     .dev-toolbar { display:none !important; }
@@ -893,8 +893,7 @@
               <div class="list-item">
                 <div class="list-item-row"><div class="item-title">(${q.schoolId}) ${q.name}</div><span class="badge badge-amber">${q.files} Waiting</span></div>
                 <div class="item-italic">Phone Storage &gt; DCP-2026_${q.schoolId}_${q.name}</div>
-              </div>`).join('') : '<div class="item-sub" style="text-align:center;padding:10px;">No pending files ✓</div>'}
-          </div>
+              </div>`).join('') : '<div class="item-sub" style="text-align:center;padding:10px;">No pending files ✓</div>'}          </div>
         </div>`;
     }
 
@@ -994,3 +993,176 @@
                 <div style="min-width:0;flex:1;">
                   <div class="item-title" style="font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${of.file}</div>
                   <div class="item-sub">${of.pages} page(s) • ${of.size}</div>
+                </div>
+                <button class="mini-btn" style="color:var(--danger);margin-left:6px;" onclick="removeOtherFile('${s.id}',${i})">✕</button>
+              </div>`).join('')}
+          </div>` : `<div class="item-italic" style="margin-top:6px;">No additional files uploaded yet.</div>`}
+        </div>`;
+
+        html += `</div></div>`;
+      }
+      return html;
+    }
+
+    function removeTask(sid, type, key) {
+      const s = state.schools.find(x => x.id === sid);
+      if (type === 'photo') s.photoTasks[key] = { status: 'Incomplete', file: null, size: null };
+      else { s.scanTasks[key].status = 'Incomplete'; s.scanTasks[key].file = null; s.scanTasks[key].pages = 0; }
+      render();
+      showToast('Submission removed');
+    }
+    function removeOtherFile(sid, idx) {
+      const s = state.schools.find(x => x.id === sid);
+      s.othersFiles.splice(idx, 1);
+      render();
+      showToast('File removed');
+    }
+
+    function openPhotoCamera(task) {
+      state.activeTaskKey = task;
+      state.landscapeOk = true;
+      state.photoCaptured = false;
+      document.getElementById('cam-photo-title').textContent = 'Photo: ' + task;
+      renderPhotoControls();
+      document.getElementById('photo-camera').classList.add('open');
+    }
+    function toggleOrientationSim() {
+      state.landscapeOk = !state.landscapeOk;
+      document.getElementById('ori-state').textContent = state.landscapeOk ? 'Landscape ✓' : 'Portrait (Locked)';
+      document.getElementById('cam-photo-status').textContent = state.landscapeOk ? '1x Wide • Not Zoomed In' : '⚠ Rotate Phone to Landscape';
+      renderPhotoControls();
+    }
+    function renderPhotoControls() {
+      const c = document.getElementById('cam-photo-controls');
+      if (state.photoCaptured) {
+        c.innerHTML = `<button class="btn btn-tonal btn-sm" onclick="state.photoCaptured=false; renderPhotoControls();">Retake</button>
+          <button class="btn btn-primary btn-sm" style="width:auto;" onclick="submitPhoto()">Submit</button>
+          <button class="btn btn-tonal btn-sm" onclick="closeCameras()">Cancel</button>`;
+        return;
+      }
+      c.innerHTML = `<button class="btn btn-tonal btn-sm" onclick="closeCameras()">Close</button>
+        <button class="shutter-btn" ${!state.landscapeOk?'disabled style="opacity:0.3"':''} onclick="state.photoCaptured=true; document.getElementById('cam-photo-status').textContent='Captured Preview (JPG)'; renderPhotoControls();"></button>
+        <button class="btn btn-tonal btn-sm" ${!state.landscapeOk?'disabled':''} onclick="showToast('Gallery opened')">Gallery</button>`;
+    }
+    function submitPhoto() {
+      const s = state.schools.find(x => x.id === state.selectedSchoolId);
+      s.photoTasks[state.activeTaskKey].status = 'Submitted';
+      s.photoTasks[state.activeTaskKey].file = `${state.activeTaskKey.replace(/[^a-zA-Z]/g,'')} ${s.project}_${s.id}_${s.name}.jpg`;
+      closeCameras(); render();
+      showToast(state.isOnline ? 'Uploaded to Google Drive!' : 'Saved locally & queued');
+    }
+
+    function openScannerCamera(task) {
+      state.activeTaskKey = task;
+      state.scanPages = 0;
+      state.scanEditing = false;
+      state.scanFilter = 'none';
+      document.getElementById('cam-scan-title').textContent = task === 'OTHERS' ? 'ML Scan: Others' : 'ML Scan: ' + task;
+      renderScanUI();
+      document.getElementById('scanner-camera').classList.add('open');
+    }
+    function toggleScanMode() {
+      state.scanMode = state.scanMode === 'Auto' ? 'Manual' : 'Auto';
+      document.getElementById('scan-mode-lbl').textContent = state.scanMode;
+    }
+    function renderScanUI() {
+      const stage = document.getElementById('cam-scan-stage');
+      const ctrl = document.getElementById('cam-scan-controls');
+      if (state.scanEditing) {
+        const cssFilter = state.scanFilter === 'bw' ? 'grayscale(100%) contrast(150%)' : (state.scanFilter === 'magic' ? 'contrast(125%) brightness(108%)' : 'none');
+        stage.innerHTML = `
+          <div class="cam-frame-doc" style="border-style:solid;border-color:#60a5fa;filter:${cssFilter};">
+            <div style="font-size:12px;font-weight:700;color:#fff;">Edit Page &amp; Edges</div>
+            <div style="font-size:11px;color:#cbd5e1;">${state.scanPages} page(s) ready • Filter: ${state.scanFilter.toUpperCase()}</div>
+          </div>
+          <div style="display:flex;gap:6px;margin-top:12px;">
+            <button class="mini-btn" onclick="state.scanFilter='none'; renderScanUI();">Original</button>
+            <button class="mini-btn" onclick="state.scanFilter='magic'; renderScanUI();">Clean</button>
+            <button class="mini-btn" onclick="state.scanFilter='bw'; renderScanUI();">B&amp;W</button>
+            <button class="mini-btn" onclick="showToast('Edge corners adjusted ✓')">Crop</button>
+          </div>`;
+        ctrl.innerHTML = `<button class="btn btn-tonal btn-sm" onclick="state.scanEditing=false; renderScanUI();">+ Add Page</button>
+          <button class="btn btn-primary btn-sm" style="width:auto;" onclick="submitScan()">Save PDF</button>`;
+        return;
+      }
+      stage.innerHTML = `
+        <div class="cam-frame-doc">
+          <div style="font-size:12px;font-weight:700;color:#4ade80;">Portrait Locked • Edge Detection ON</div>
+          <div style="font-size:11px;color:#cbd5e1;">Perspective correction • Shadow/finger cleanup</div>
+          <div style="font-size:11px;color:#94a3b8;margin-top:8px;">Pages: <strong style="color:#fff;">${state.scanPages}</strong> • Max 9.9 MB</div>
+        </div>`;
+      ctrl.innerHTML = `<button class="btn btn-tonal btn-sm" onclick="closeCameras()">Close</button>
+        <button class="shutter-btn" onclick="state.scanPages++; renderScanUI();"></button>
+        <button class="btn btn-primary btn-sm" style="width:auto;" ${state.scanPages===0?'disabled':''} onclick="state.scanEditing=true; renderScanUI();">Edit/Save</button>`;
+    }
+    function submitScan() {
+      const s = state.schools.find(x => x.id === state.selectedSchoolId);
+      const size = document.getElementById('scan-size').value;
+      if (state.activeTaskKey === 'OTHERS') {
+        const tag = state.scanOthersType === 'Custom' ? (state.scanCustomName.trim() || 'Custom') : state.scanOthersType;
+        s.othersFiles.push({ tag, file: `${tag} ${s.project}_${s.id}_${s.name}.pdf`, pages: state.scanPages, size: '1.1 MB' });
+      } else {
+        s.scanTasks[state.activeTaskKey].status = 'Submitted';
+        s.scanTasks[state.activeTaskKey].file = `${state.activeTaskKey} ${s.project}_${s.id}_${s.name}.pdf`;
+        s.scanTasks[state.activeTaskKey].pages = state.scanPages;
+      }
+      closeCameras(); render();
+      showToast(`Saved ${state.scanPages}-page PDF (${size})`);
+    }
+    function closeCameras() {
+      document.getElementById('photo-camera').classList.remove('open');
+      document.getElementById('scanner-camera').classList.remove('open');
+    }
+
+    function openModal(html) { document.getElementById('modal-sheet').innerHTML = html; document.getElementById('modal-overlay').classList.add('open'); }
+    function closeModal() { document.getElementById('modal-overlay').classList.remove('open'); }
+
+    function openInstructions(task, type) {
+      openModal(`<div class="box-title" style="margin-bottom:8px;">Instructions: ${task}</div>
+        <div class="item-sub" style="line-height:1.5;margin-bottom:14px;">
+          ${type === 'photo'
+            ? 'Hold phone in <b>Landscape orientation</b>. Capture full frame without zooming in. Max file size: 9.9 MB (JPG).'
+            : 'Hold phone in <b>Portrait orientation</b>. Keep document inside the green edge-detection frame. Scan multiple pages into 1 PDF and use Clean/B&W filters before saving.'}
+        </div>
+        <button class="btn btn-primary" onclick="closeModal()">Got It</button>`);
+    }
+    function openAccountModal(username) {
+      const a = state.accounts.find(x => x.username === username);
+      openModal(`<div class="box-title" style="margin-bottom:4px;">Edit ${a.name}</div>
+        <div class="item-italic" style="margin-bottom:12px;">${a.username} • ${a.access}</div>
+        <div class="field-group"><label>New Password (8+ chars)</label><input class="input" type="password" placeholder="••••••••" /></div>
+        <div class="field-group"><label>Assigned Projects</label>
+          <div class="list-item" style="flex-direction:row;justify-content:space-between;align-items:center;">
+            <span class="item-sub">${a.assignedProjects.length ? a.assignedProjects.join(', ') : 'None'}</span>
+            ${a.assignedProjects.length ? `<button class="btn btn-danger btn-sm" onclick="showToast('Project removed'); closeModal();">Remove</button>` : ''}
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:12px;">
+          <button class="btn btn-tonal" style="flex:1;" onclick="closeModal()">Cancel</button>
+          <button class="btn btn-primary" style="flex:1;" onclick="showToast('Credentials updated'); closeModal();">Save</button>
+        </div>`);
+    }
+    function openSchoolFilesModal(sid) {
+      const s = state.schools.find(x => x.id === sid);
+      const files = [];
+      Object.values(s.photoTasks).forEach(t => { if (t.file) files.push({ name: t.file, type: 'JPG', size: t.size }); });
+      Object.values(s.scanTasks).forEach(t => { if (t.file) files.push({ name: t.file, type: 'PDF', size: t.size }); });
+      s.othersFiles.forEach(o => files.push({ name: o.file, type: 'PDF', size: o.size }));
+      openModal(`<div class="box-title" style="margin-bottom:4px;">${s.name}</div>
+        <div class="item-sub" style="margin-bottom:12px;">ID: ${s.id} • ${files.length} file(s)</div>
+        <div class="list-stack" style="margin-bottom:12px;">
+          ${files.length ? files.map(f => `
+            <div class="list-item" style="flex-direction:row;align-items:center;gap:10px;cursor:pointer;" onclick="showToast('Opening fullscreen preview...')">
+              <div style="width:42px;height:42px;border-radius:8px;background:var(--surface-tonal-strong);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:11px;">${f.type}</div>
+              <div style="flex:1;min-width:0;">
+                <div class="item-title" style="font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${f.name}</div>
+                <div class="item-sub">${f.size || '1.0 MB'} • Tap to view</div>
+              </div>
+            </div>`).join('') : '<div class="item-sub">No files uploaded yet.</div>'}
+        </div>
+        <button class="btn btn-primary" onclick="closeModal()">Close</button>`);
+    }
+  </script>
+  <script src="bridge.js"></script>
+</body>
+</html>
