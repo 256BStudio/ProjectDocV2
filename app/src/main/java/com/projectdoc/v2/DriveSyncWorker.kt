@@ -1,0 +1,171 @@
+package com.projectdoc.v2
+
+import android.content.Context
+import android.net.Uri
+import com.google.android.gms.auth.GoogleAuthUtil
+import com.google.android.gms.auth.UserRecoverableAuthException
+import com.google.android.gms.auth.api.signin.GoogleSignIn
+import androidx.work.CoroutineWorker
+import androidx.work.WorkerParameters
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.net.URLEncoder
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+
+class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    private val http = OkHttpClient.Builder().connectTimeout(25, TimeUnit.SECONDS).readTimeout(90, TimeUnit.SECONDS).build()
+    private val jsonType = "application/json; charset=utf-8".toMediaType()
+    private val prefs = applicationContext.getSharedPreferences("projectdoc_v2", Context.MODE_PRIVATE)
+
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        try {
+            val queue = JSONArray(prefs.getString("pending_files", "[]"))
+            if (queue.length() == 0) return@withContext Result.success()
+
+            val account = GoogleSignIn.getLastSignedInAccount(applicationContext)?.account
+                ?: return@withContext Result.failure()
+            val googleToken = GoogleAuthUtil.getToken(applicationContext, account, "oauth2:https://www.googleapis.com/auth/drive")
+            val supabaseToken = prefs.getString("access_token", "").orEmpty()
+            if (supabaseToken.isBlank()) return@withContext Result.retry()
+
+            val remaining = JSONArray()
+            var failed = false
+            for (i in 0 until queue.length()) {
+                val item = queue.getJSONObject(i)
+                try {
+                    val localUri = item.optString("local_uri")
+                    val bytes = if (localUri.startsWith("content://")) {
+                        applicationContext.contentResolver.openInputStream(Uri.parse(localUri))?.use { it.readBytes() }
+                            ?: throw IllegalStateException("Local file is missing.")
+                    } else {
+                        File(localUri).takeIf { it.exists() }?.readBytes() ?: throw IllegalStateException("Local file is missing.")
+                    }
+                    if (bytes.size > 9_900_000) throw IllegalStateException("File exceeds the 9.9 MB limit.")
+
+                    var driveFileId = item.optString("drive_file_id")
+                    var driveUrl = item.optString("drive_web_url")
+                    var folderId = item.optString("drive_folder_id")
+                    var folderPath = item.optString("drive_folder_path")
+
+                    if (driveFileId.isBlank()) {
+                        val segments = listOf(
+                            item.optString("project"), item.optString("lot"), item.optString("region"),
+                            item.optString("division"), "${item.optString("school_id")}_${item.optString("school_name")}",
+                            if (item.optString("mime_type").startsWith("image/")) "PHOTO COVERAGE" else "SCANNED DOCUMENTS"
+                        ).map { it.ifBlank { "Uncategorized" } }
+
+                        var parent = BuildConfig.DRIVE_ROOT_FOLDER_ID
+                        val path = mutableListOf("ProjectDocV2")
+                        for (segment in segments) {
+                            parent = findOrCreateFolder(parent, segment, googleToken)
+                            path += segment
+                        }
+                        folderId = parent
+                        folderPath = path.joinToString("/")
+                        val uploaded = upload(parent, item.optString("file_name"), item.optString("mime_type"), bytes, googleToken)
+                        driveFileId = uploaded.optString("id")
+                        driveUrl = uploaded.optString("webViewLink")
+                        if (driveFileId.isBlank()) throw IllegalStateException("Drive did not return a file ID.")
+
+                        item.put("drive_file_id", driveFileId).put("drive_web_url", driveUrl)
+                            .put("drive_folder_id", folderId).put("drive_folder_path", folderPath)
+                        val checkpoint = JSONArray()
+                        for (j in 0 until queue.length()) checkpoint.put(if (j == i) item else queue.getJSONObject(j))
+                        prefs.edit().putString("pending_files", checkpoint.toString()).commit()
+                    }
+
+                    val submission = JSONObject()
+                        .put("assignment_id", item.getString("assignment_id"))
+                        .put("uploaded_by", item.getString("uploaded_by"))
+                        .put("category", item.getString("task"))
+                        .put("file_name", item.getString("file_name"))
+                        .put("mime_type", item.optString("mime_type"))
+                        .put("drive_file_id", driveFileId)
+                        .put("drive_web_url", driveUrl)
+                        .put("drive_folder_id", folderId)
+                        .put("drive_folder_path", folderPath)
+                        .put("local_uri", localUri)
+                        .put("file_size_bytes", bytes.size)
+                        .put("sync_status", "synced")
+                    insertSubmission(submission, supabaseToken)
+                } catch (e: UserRecoverableAuthException) {
+                    throw e
+                } catch (e: Exception) {
+                    failed = true
+                    remaining.put(item)
+                }
+            }
+            prefs.edit().putString("pending_files", remaining.toString()).commit()
+            if (failed || remaining.length() > 0) Result.retry() else Result.success()
+        } catch (e: UserRecoverableAuthException) {
+            Result.failure()
+        } catch (e: Exception) {
+            Result.retry()
+        }
+    }
+
+    private fun findOrCreateFolder(parentId: String, name: String, token: String): String {
+        val escaped = name.replace("'", "\\'")
+        val query = "'$parentId' in parents and name='$escaped' and mimeType='application/vnd.google-apps.folder' and trashed=false"
+        val url = "https://www.googleapis.com/drive/v3/files?q=${URLEncoder.encode(query, "UTF-8")}&fields=files(id,name)&pageSize=10"
+        val response = http.newCall(Request.Builder().url(url).header("Authorization", "Bearer $token").get().build()).execute().use {
+            val raw = it.body?.string().orEmpty()
+            if (!it.isSuccessful) throw IllegalStateException("Drive folder search failed (${it.code}).")
+            JSONObject(raw)
+        }
+        val found = response.optJSONArray("files")
+        if (found != null && found.length() > 0) return found.getJSONObject(0).getString("id")
+
+        val metadata = JSONObject().put("name", name).put("mimeType", "application/vnd.google-apps.folder")
+            .put("parents", JSONArray().put(parentId))
+        val created = http.newCall(Request.Builder().url("https://www.googleapis.com/drive/v3/files?fields=id")
+            .header("Authorization", "Bearer $token").post(metadata.toString().toRequestBody(jsonType)).build()).execute().use {
+            val raw = it.body?.string().orEmpty()
+            if (!it.isSuccessful) throw IllegalStateException("Drive folder creation failed (${it.code}).")
+            JSONObject(raw)
+        }
+        return created.getString("id")
+    }
+
+    private fun upload(parentId: String, name: String, mime: String, bytes: ByteArray, token: String): JSONObject {
+        val boundary = "projectdoc-${UUID.randomUUID()}"
+        val metadata = JSONObject().put("name", name).put("parents", JSONArray().put(parentId))
+        val body = ByteArrayOutputStream()
+        body.write("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".toByteArray())
+        body.write(metadata.toString().toByteArray())
+        body.write("\r\n--$boundary\r\nContent-Type: ${mime.ifBlank { "application/octet-stream" }}\r\n\r\n".toByteArray())
+        body.write(bytes)
+        body.write("\r\n--$boundary--".toByteArray())
+        val type = "multipart/related; boundary=$boundary".toMediaType()
+        val request = Request.Builder().url("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink")
+            .header("Authorization", "Bearer $token").post(body.toByteArray().toRequestBody(type)).build()
+        return http.newCall(request).execute().use {
+            val raw = it.body?.string().orEmpty()
+            if (!it.isSuccessful) throw IllegalStateException("Drive upload failed (${it.code}).")
+            JSONObject(raw)
+        }
+    }
+
+    private fun insertSubmission(data: JSONObject, token: String) {
+        val request = Request.Builder()
+            .url("${BuildConfig.SUPABASE_URL.trimEnd('/')}/rest/v1/submissions")
+            .header("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+            .header("Authorization", "Bearer $token")
+            .header("Content-Type", "application/json")
+            .header("Prefer", "return=minimal")
+            .post(data.toString().toRequestBody(jsonType))
+            .build()
+        http.newCall(request).execute().use {
+            if (!it.isSuccessful) throw IllegalStateException("Submission record failed (${it.code}): ${it.body?.string().orEmpty()}")
+        }
+    }
+}
