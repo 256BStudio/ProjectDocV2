@@ -108,11 +108,11 @@ class MainActivity : ComponentActivity() {
                 ProjectDocApp(prefs, resumeCounter=resumeCounter, onConnectDrive={connectDrive()}, driveAccount=prefs.getString("drive_account","").orEmpty(),
                     onCamera = { cb -> photoResult=cb; camera.launch(Intent(this,PhotoCaptureActivity::class.java)) },
                     onGallery = { cb -> galleryResult=cb; gallery.launch("image/*") },
-                    onScanner = { cb ->
+                    onScanner = { mode,limit,cb ->
                         pdfResult=cb
-                        val options=GmsDocumentScannerOptions.Builder().setGalleryImportAllowed(true).setPageLimit(30)
+                        val options=GmsDocumentScannerOptions.Builder().setGalleryImportAllowed(true).setPageLimit(limit)
                             .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
-                            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL).build()
+                            .setScannerMode(if(mode=="Automatic") GmsDocumentScannerOptions.SCANNER_MODE_FULL else GmsDocumentScannerOptions.SCANNER_MODE_BASE).build()
                         GmsDocumentScanning.getClient(options).getStartScanIntent(this)
                             .addOnSuccessListener { scanner.launch(IntentSenderRequest.Builder(it).build()) }
                     },
@@ -218,7 +218,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun ProjectDocApp(
     prefs:android.content.SharedPreferences, resumeCounter:Int, onConnectDrive:()->Unit, driveAccount:String,
-    onCamera:(((String)->Unit)->Unit), onGallery:(((Uri)->Unit)->Unit), onScanner:(((Uri)->Unit)->Unit),
+    onCamera:(((String)->Unit)->Unit), onGallery:(((Uri)->Unit)->Unit), onScanner:((String,Int,(Uri)->Unit)->Unit),
     savePhoto:(String,SchoolAssignment,String)->String, saveImage:(Uri,SchoolAssignment,String)->String, savePdf:(Uri,SchoolAssignment,String)->String, removeSubmission:(SchoolAssignment,String)->Boolean
 ) {
     var profile by remember { mutableStateOf(SupabaseApi.parseProfile(prefs.getString("profile",null).orEmpty())) }
@@ -467,7 +467,7 @@ private fun PersonnelPanel(
     savePhoto:(String,SchoolAssignment,String)->String,saveImage:(Uri,SchoolAssignment,String)->String,savePdf:(Uri,SchoolAssignment,String)->String,removeSubmission:(SchoolAssignment,String)->Boolean,
     isDone:(SchoolAssignment,String)->Boolean,onSaved:(SchoolAssignment,String)->Unit
 ) {
-    var search by remember{mutableStateOf("")};var filter by remember{mutableStateOf("All Schools")};var message by remember{mutableStateOf("")};var otherType by remember{mutableStateOf("SN")};var customOther by remember{mutableStateOf("")}
+    var search by remember{mutableStateOf("")};var filter by remember{mutableStateOf("All Schools")};var message by remember{mutableStateOf("")};var otherType by remember{mutableStateOf("SN")};var customOther by remember{mutableStateOf("")};var scannerMode by remember{mutableStateOf("Automatic")};var pageLimit by remember{mutableIntStateOf(20)}
     val canPhoto=p.role=="coverage"||p.role=="field";val canScan=p.role=="scanner"||p.role=="field"
     val schools=assignments.filter{(p.role=="field")||(canPhoto&&it.type=="coverage")||(canScan&&it.type=="scanner")}.distinctBy{it.schoolCatalogId}
     val tasks=buildList{if(canPhoto)addAll(listOf("Package/Item","Receiving Personnel","Delivery Signage"));if(canScan)addAll(listOf("Delivery Receipt (DR)","Inspection and Acceptance Report (IAR)","Inventory Transfer Report (ITR)","Certificate of Complete Delivery (CCD)","Others"))}
@@ -495,6 +495,14 @@ private fun PersonnelPanel(
                         Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(14.dp)).padding(12.dp)){
                             Row(verticalAlignment=Alignment.CenterVertically){Text(task,fontWeight=FontWeight.Black,color=Ink,modifier=Modifier.weight(1f));Icon(Icons.Default.Info,"Instructions",tint=Muted)}
                             Text(if(photo)"Photo Evidence" else "Multi-page Scanned PDF",fontSize=10.sp,color=Muted)
+                            if(!photo) {
+                                Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                                    listOf("Automatic","Manual").forEach { mode -> FilterChip(scannerMode==mode,{scannerMode=mode},{Text(mode,fontSize=9.sp)}) }
+                                }
+                                Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                                    listOf(5,10,20,30).forEach { limit -> FilterChip(pageLimit==limit,{pageLimit=limit},{Text("${limit} Pages",fontSize=9.sp)}) }
+                                }
+                            }
                             if(task=="Others") {
                                 Text("Other Document Type",fontSize=10.sp,fontWeight=FontWeight.Bold,color=Ink)
                                 Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
@@ -515,7 +523,7 @@ private fun PersonnelPanel(
                                     if(complete && task!="Others") removeSubmission(selected,task)
                                     val taskSchool=assignments.firstOrNull{it.schoolCatalogId==selected.schoolCatalogId && it.type==if(photo)"coverage" else "scanner"} ?: selected
                                     if(photo) onCamera{b->runCatching{savePhoto(b,taskSchool,task)}.onSuccess{onSaved(selected,task);message="Saved locally: $it"}.onFailure{message=it.message.orEmpty()}}
-                                    else onScanner{u->
+                                    else onScanner(scannerMode,pageLimit){u->
                                         val documentName=if(task=="Others") "Others|" + (if(otherType=="Custom Task") customOther.ifBlank{"Custom Task"} else otherType) else task
                                         runCatching{savePdf(u,taskSchool,documentName)}.onSuccess{onSaved(selected,task);message="Saved locally: $it"}.onFailure{message=it.message.orEmpty()}
                                     }
