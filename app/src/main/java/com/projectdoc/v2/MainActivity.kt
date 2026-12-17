@@ -95,7 +95,7 @@ class MainActivity : ComponentActivity() {
     private fun scheduleDriveSync() {
         val constraints=Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
         val request=OneTimeWorkRequestBuilder<DriveSyncWorker>().setConstraints(constraints).build()
-        WorkManager.getInstance(this).enqueueUniqueWork("projectdoc-drive-sync",ExistingWorkPolicy.KEEP,request)
+        WorkManager.getInstance(this).enqueueUniqueWork("projectdoc-drive-sync",ExistingWorkPolicy.APPEND_OR_REPLACE,request)
     }
     private val scanner = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         if (result.resultCode == RESULT_OK) {
