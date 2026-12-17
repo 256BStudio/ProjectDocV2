@@ -32,7 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
-import com.google.mlkit.vision.documentscanner.GmsDocumentScanningOptions
+import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -141,7 +141,7 @@ private fun ProjectDocApp(
     savePhoto:(Bitmap,SchoolAssignment,String)->String, saveImage:(Uri,SchoolAssignment,String)->String, savePdf:(Uri,SchoolAssignment,String)->String
 ) {
     var profile by remember { mutableStateOf(SupabaseApi.parseProfile(prefs.getString("profile",null).orEmpty())) }
-    var token by remember { mutableStateOf(prefs.getString("access_token","").orEmpty()) }
+    var token by remember { mutableStateOf(prefs.getString("access_token","").orEmpty()) }\n    var refreshToken by remember { mutableStateOf(prefs.getString("refresh_token","").orEmpty()) }
     var username by remember { mutableStateOf("") }; var password by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("Sign in using the account issued by your Project DOC administrator.") }
     var busy by remember { mutableStateOf(false) }; var tab by remember { mutableStateOf("Overview") }
