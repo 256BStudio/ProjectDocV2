@@ -346,7 +346,12 @@
     const task = type === "photo" ? key : (key === "OTHERS" ? "Others" : (taskNames[key] || key));
     Native.removeSubmission(String(sid),task);
   };
-  window.removeOtherFile = function (sid,index) { Native.removeSubmission(String(sid),"Others"); };
+  window.removeOtherFile = function (sid,index) {
+    const school = state.schools.find(s=>String(s.id)===String(sid));
+    const file = school?.othersFiles?.[Number(index)];
+    if (!school || !file) { showToast("File not found."); return; }
+    Native.removeOtherFile(String(school.catalogId),file.file || "");
+  };
   window.openPhotoCamera = function (task) {
     const school = state.schools.find(s=>String(s.id)===String(state.selectedSchoolId));
     if (!school) { showToast("Select an assigned school first."); return; }
@@ -356,9 +361,40 @@
     const school = state.schools.find(s=>String(s.id)===String(state.selectedSchoolId));
     if (!school) { showToast("Select an assigned school first."); return; }
     const tag = state.scanOthersType === "Custom" ? (state.scanCustomName || "Custom") : state.scanOthersType;
-    Native.captureScanner(String(school.catalogId),task,state.scanMode,
-      Number(document.getElementById("scan-page-limit")?.value || 20),
-      document.getElementById("scan-size")?.value || "A4",tag,state.scanCustomName || "");
+    openModal(`
+      <div class="box-title" style="margin-bottom:4px;">Scanner Settings</div>
+      <div class="item-sub" style="margin-bottom:12px;">${esc(task==="OTHERS"?"Others (Multiple Files)":(taskNames[task]||task))} • PDF • Max 9.9 MB</div>
+      <div class="field-group"><label>Capture Mode</label>
+        <select class="select" id="native-scan-mode">
+          <option value="Auto" ${state.scanMode==="Auto"?"selected":""}>Automatic • ML Scanner</option>
+          <option value="Manual" ${state.scanMode==="Manual"?"selected":""}>Manual • Multi-Page Camera</option>
+        </select>
+      </div>
+      <div class="field-group"><label>Maximum Pages</label>
+        <select class="select" id="native-scan-page-limit">
+          ${[5,10,20,30].map(n=>`<option value="${n}" ${n===20?"selected":""}>${n} Pages</option>`).join("")}
+        </select>
+      </div>
+      <div class="field-group"><label>PDF Paper Size</label>
+        <select class="select" id="native-scan-size">
+          ${["A4","Letter","8.5 x 14"].map(v=>`<option value="${v}">${v}</option>`).join("")}
+        </select>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px;">
+        <button class="btn btn-tonal" onclick="closeModal()">Cancel</button>
+        <button class="btn btn-primary" onclick="startNativeScan('${esc(task)}')">Start Scanner</button>
+      </div>`);
+  };
+  window.startNativeScan = function(task) {
+    const school = state.schools.find(s=>String(s.id)===String(state.selectedSchoolId));
+    if (!school) { closeModal(); showToast("Select an assigned school first."); return; }
+    const mode = document.getElementById("native-scan-mode")?.value || "Auto";
+    const pages = Number(document.getElementById("native-scan-page-limit")?.value || 20);
+    const size = document.getElementById("native-scan-size")?.value || "A4";
+    const tag = state.scanOthersType === "Custom" ? (state.scanCustomName || "Custom") : state.scanOthersType;
+    state.scanMode = mode;
+    closeModal();
+    Native.captureScanner(String(school.catalogId),task,mode,pages,size,tag,state.scanCustomName || "");
   };
 
   // Native hydration replaces sample content before the first panel is shown.
