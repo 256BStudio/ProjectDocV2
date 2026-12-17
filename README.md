@@ -1,10 +1,7 @@
-# ProjectDocV2 — Clean Restart
+# ProjectDocV2
 
-This repository has been reset for a new implementation.
+A clean rebuild of Project DOC for Android using Kotlin, Jetpack Compose, Supabase, and Google Drive integration.
 
-- Git history and the `main` branch are preserved.
-- GitHub Actions workflow and Gradle project configuration are retained as scaffolding.
-- Previous Android application source and Supabase function/migration source have been cleared.
-- The existing Supabase project, school catalog, and Google Drive files are preserved.
+## Project status
 
-Wait for the new application requirements before adding implementation code.
+Initial repository setup. Application source and build workflow are next.
