@@ -302,13 +302,15 @@
             <div class="item-sub">${esc(f.category)} • ${esc(f.uploader)}</div>
             <div class="filter-row" style="margin-top:5px;">
               <button class="btn btn-tonal btn-sm" onclick="NativeProjectDocOpenFile('${encodeURIComponent(f.driveUrl||"")}')">View</button>
-              <button class="btn btn-tonal btn-sm" onclick="Native.reviewFile('${esc(f.id)}','Approved')">Approve</button>
+              <button class="btn btn-tonal btn-sm" onclick="NativeProjectDocReview('${esc(f.id)}','Approved')">Approve</button>
               <button class="btn btn-danger btn-sm" onclick="Native.reviewFile('${esc(f.id)}','Needs Revision')">Needs Revision</button>
             </div>
           </div>`).join("") : '<div class="item-sub">No Drive files uploaded yet.</div>'}
       </div>
       <button class="btn btn-primary" onclick="closeModal()">Close</button>`);
   };
+  window.connectProjectDocDrive = function () { Native.connectDrive(); };
+  window.NativeProjectDocReview = function (id,status) { Native.reviewFile(id,status); closeModal(); };
   window.NativeProjectDocOpenFile = function (encoded) { try { Native.openFile(decodeURIComponent(encoded)); } catch (_) {} };
 
   window.fieldOverviewHTML = function () {
@@ -321,7 +323,7 @@
           <div class="kpi-card"><div class="kpi-val">${totalQ}</div><div class="kpi-lbl">Unsynced / Pending</div></div>
           <div class="kpi-card" style="display:flex;flex-direction:column;justify-content:center;gap:6px;">
             <div style="display:flex;align-items:center;justify-content:space-between;font-size:11.5px;font-weight:700;"><span>Google Drive</span><span class="dot ${state.driveConnected?'green':'red'}"></span></div>
-            <button class="btn btn-tonal btn-sm" onclick="Native.connectDrive()">${state.driveConnected?'Connected':'Sign In Google'}</button>
+            <button class="btn btn-tonal btn-sm" onclick="connectProjectDocDrive()">${state.driveConnected?'Connected':'Sign In Google'}</button>
           </div>
         </div>
       </div>
