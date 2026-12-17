@@ -427,19 +427,23 @@ private fun ProjectDocApp(
             val completed=JSONArray(prefs.getString("completed_files","[]"))
             val queued=JSONArray(prefs.getString("pending_files","[]"))
             fun containsTask(rows:JSONArray):Boolean=(0 until rows.length()).any { i -> rows.optJSONObject(i)?.let { it.optLong("school_catalog_id")==school.schoolCatalogId && it.optString("task")==task }==true }
-            when { containsTask(completed)->"Uploaded to Google Drive"; containsTask(queued)->"Saved on This Phone • Waiting to Sync"; else->"Not Yet Submitted" }
+            val hasUploaded=containsTask(completed)
+            val hasPending=containsTask(queued)
+            when { hasUploaded && hasPending->"Some Files Waiting to Sync"; hasUploaded->"Uploaded to Google Drive"; hasPending->"Saved on This Phone • Waiting to Sync"; else->"Not Yet Submitted" }
         },
         submissionFileName={ school,task ->
-            var name=""
+            val names=mutableListOf<String>()
             for(key in listOf("completed_files","pending_files")) {
                 val rows=JSONArray(prefs.getString(key,"[]"))
                 for(i in 0 until rows.length()) {
                     val row=rows.optJSONObject(i) ?: continue
-                    if(row.optLong("school_catalog_id")==school.schoolCatalogId && row.optString("task")==task) { name=row.optString("file_name"); break }
+                    if(row.optLong("school_catalog_id")==school.schoolCatalogId && row.optString("task")==task) {
+                        val name=row.optString("file_name")
+                        if(name.isNotBlank()) names += name
+                    }
                 }
-                if(name.isNotBlank()) break
             }
-            name
+            names.distinct().joinToString(", ")
         },
         onSaved={ school,task -> done=done+"${school.schoolCatalogId}:$task"; pending=JSONArray(prefs.getString("pending_files","[]")).length() })
 }
