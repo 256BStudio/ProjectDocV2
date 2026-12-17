@@ -191,7 +191,7 @@ private fun ProjectDocApp(
         prefs.edit().clear().apply(); profile=null; token=""; assignments=emptyList()
     } else PersonnelPanel(profile!!,assignments,online,pending,tab,{tab=it},selectedSchool,{selectedSchool=it;tab="Work"},
         onSignOut={prefs.edit().clear().apply();profile=null;token="";assignments=emptyList()},
-        onCamera=onCamera,onGallery=onGallery,onScanner=onScanner,savePhoto=savePhoto,saveImage=saveImage,savePdf=savePdf,removeSubmission=removeSubmission,
+        onCamera=onCamera,onGallery=onGallery,onScanner=onScanner,savePhoto=savePhoto,saveImage=saveImage,savePdf=savePdf,removeSubmission={ school,task -> val removed=removeSubmission(school,task); if(removed) done=done-"${school.schoolCatalogId}:$task"; pending=JSONArray(prefs.getString("pending_files","[]")).length(); removed },
         isDone={ school,task -> "${school.schoolCatalogId}:$task" in done },
         onSaved={ school,task -> done=done+"${school.schoolCatalogId}:$task"; pending=JSONArray(prefs.getString("pending_files","[]")).length() })
 }
