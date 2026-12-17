@@ -65,10 +65,12 @@ private val Muted = Color(0xFF65748B)
 class MainActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("projectdoc_v2", Context.MODE_PRIVATE) }
     private var resumeCounter by mutableIntStateOf(0)
-    private var photoResult: ((Bitmap) -> Unit)? = null
+    private var photoResult: ((String) -> Unit)? = null
     private var galleryResult: ((Uri) -> Unit)? = null
     private var pdfResult: ((Uri) -> Unit)? = null
-    private val camera = registerForActivityResult(ActivityResultContracts.TakePicturePreview()) { it?.let { b -> photoResult?.invoke(b) } }
+    private val camera = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if(result.resultCode==RESULT_OK) result.data?.getStringExtra("photo_path")?.let { photoResult?.invoke(it) }
+    }
     private val gallery = registerForActivityResult(ActivityResultContracts.GetContent()) { it?.let { u -> galleryResult?.invoke(u) } }
     private val driveSignIn = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == RESULT_OK) {
@@ -100,7 +102,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme = lightColorScheme(primary=Navy,onPrimary=Color.White,error=Red,background=Canvas,surface=Color.White)) {
                 ProjectDocApp(prefs, resumeCounter=resumeCounter, onConnectDrive={connectDrive()}, driveAccount=prefs.getString("drive_account","").orEmpty(),
-                    onCamera = { cb -> photoResult=cb; camera.launch(null) },
+                    onCamera = { cb -> photoResult=cb; camera.launch(Intent(this,PhotoCaptureActivity::class.java)) },
                     onGallery = { cb -> galleryResult=cb; gallery.launch("image/*") },
                     onScanner = { cb ->
                         pdfResult=cb
@@ -156,20 +158,23 @@ class MainActivity : ComponentActivity() {
         if(removed && deleteQueue.length()>0) scheduleDriveSync()
         return removed
     }
-    private fun storePhoto(b:Bitmap,s:SchoolAssignment,t:String):String {
+    private fun storePhoto(path:String,s:SchoolAssignment,t:String):String {
+        val source=File(path)
+        if(!source.exists()) error("Captured photo is missing.")
+        if(source.length()>9_900_000) { source.delete(); error("Photo exceeds the 9.9 MB limit.") }
         val name=fileBase(s,t)+".jpg"
-        val folder="Pictures/ProjectDocV2/${clean(s.project)}/${clean(s.schoolId)}_${clean(s.schoolName)}"
-        val values=ContentValues().apply { put(MediaStore.Images.Media.DISPLAY_NAME,name); put(MediaStore.Images.Media.MIME_TYPE,"image/jpeg"); put(MediaStore.Images.Media.RELATIVE_PATH,folder); put(MediaStore.Images.Media.IS_PENDING,1) }
+        val values=ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME,name)
+            put(MediaStore.Images.Media.MIME_TYPE,"image/jpeg")
+            put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/ProjectDocV2/${clean(s.project)}/${clean(s.schoolId)}_${clean(s.schoolName)}")
+            put(MediaStore.Images.Media.IS_PENDING,1)
+        }
         val uri=contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values) ?: error("Cannot create photo")
-        val compressed=ByteArrayOutputStream()
-        var quality=92
-        do {
-            compressed.reset()
-            b.compress(Bitmap.CompressFormat.JPEG,quality,compressed)
-            quality-=8
-        } while(compressed.size()>9_900_000 && quality>=64)
-        if(compressed.size()>9_900_000) { contentResolver.delete(uri,null,null); error("Photo exceeds the 9.9 MB limit.") }
-        contentResolver.openOutputStream(uri)?.use { it.write(compressed.toByteArray()) } ?: error("Cannot write photo")
+        source.inputStream().use { input -> contentResolver.openOutputStream(uri).use { output ->
+            if(output==null) error("Cannot write photo")
+            input.copyTo(output)
+        } }
+        source.delete()
         values.clear(); values.put(MediaStore.Images.Media.IS_PENDING,0); contentResolver.update(uri,values,null,null)
         addPending(s,t,name,"image/jpeg",uri.toString()); scheduleDriveSync(); return name
     }
@@ -203,8 +208,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun ProjectDocApp(
     prefs:android.content.SharedPreferences, resumeCounter:Int, onConnectDrive:()->Unit, driveAccount:String,
-    onCamera:(((Bitmap)->Unit)->Unit), onGallery:(((Uri)->Unit)->Unit), onScanner:(((Uri)->Unit)->Unit),
-    savePhoto:(Bitmap,SchoolAssignment,String)->String, saveImage:(Uri,SchoolAssignment,String)->String, savePdf:(Uri,SchoolAssignment,String)->String, removeSubmission:(SchoolAssignment,String)->Boolean
+    onCamera:(((String)->Unit)->Unit), onGallery:(((Uri)->Unit)->Unit), onScanner:(((Uri)->Unit)->Unit),
+    savePhoto:(String,SchoolAssignment,String)->String, saveImage:(Uri,SchoolAssignment,String)->String, savePdf:(Uri,SchoolAssignment,String)->String, removeSubmission:(SchoolAssignment,String)->Boolean
 ) {
     var profile by remember { mutableStateOf(SupabaseApi.parseProfile(prefs.getString("profile",null).orEmpty())) }
     var token by remember { mutableStateOf(prefs.getString("access_token","").orEmpty()) }
@@ -425,8 +430,8 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
 private fun PersonnelPanel(
     p:DocProfile,assignments:List<SchoolAssignment>,online:Boolean,pending:Int,driveAccount:String,onConnectDrive:()->Unit,tab:String,setTab:(String)->Unit,
     selected:SchoolAssignment?,select:(SchoolAssignment)->Unit,onSignOut:()->Unit,
-    onCamera:(((Bitmap)->Unit)->Unit),onGallery:(((Uri)->Unit)->Unit),onScanner:(((Uri)->Unit)->Unit),
-    savePhoto:(Bitmap,SchoolAssignment,String)->String,saveImage:(Uri,SchoolAssignment,String)->String,savePdf:(Uri,SchoolAssignment,String)->String,removeSubmission:(SchoolAssignment,String)->Boolean,
+    onCamera:(((String)->Unit)->Unit),onGallery:(((Uri)->Unit)->Unit),onScanner:(((Uri)->Unit)->Unit),
+    savePhoto:(String,SchoolAssignment,String)->String,saveImage:(Uri,SchoolAssignment,String)->String,savePdf:(Uri,SchoolAssignment,String)->String,removeSubmission:(SchoolAssignment,String)->Boolean,
     isDone:(SchoolAssignment,String)->Boolean,onSaved:(SchoolAssignment,String)->Unit
 ) {
     var search by remember{mutableStateOf("")};var filter by remember{mutableStateOf("All Schools")};var message by remember{mutableStateOf("")}
