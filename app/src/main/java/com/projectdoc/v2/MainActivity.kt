@@ -373,12 +373,12 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
             }
             "Assign Projects" -> LazyColumn(Modifier.weight(1f).padding(16.dp),verticalArrangement=Arrangement.spacedBy(9.dp)) {
                 item{Heading("Assign Projects")}
-                item{OutlinedTextField(project,{project=it},Modifier.fillMaxWidth(),label={Text("Project Name")},singleLine=true)}
-                item{OutlinedTextField(lot,{lot=it},Modifier.fillMaxWidth(),label={Text("Lot Name")},singleLine=true)}
-                item{OutlinedTextField(region,{region=it},Modifier.fillMaxWidth(),label={Text("Region")},singleLine=true)}
-                item{OutlinedTextField(division,{division=it},Modifier.fillMaxWidth(),label={Text("Division")},singleLine=true)}
-                item{OutlinedTextField(schoolSearch,{schoolSearch=it},Modifier.fillMaxWidth(),label={Text("Search Schools by SID or Name")},singleLine=true)}
-                item{OutlinedButton(onClick={scope.launch{runCatching{SupabaseApi.searchSchools(token,schoolSearch,project,lot,region,division)}.onSuccess{schools=it;pickedSchools=emptySet()}.onFailure{setNotice(it.message.orEmpty())}}},Modifier.fillMaxWidth()){Text("Search School Catalog")}}
+                item{OutlinedTextField(project,{project=it;lot="";region="";division=""},Modifier.fillMaxWidth(),label={Text("1. Project Name")},singleLine=true)}
+                item{OutlinedTextField(lot,{lot=it;region="";division=""},Modifier.fillMaxWidth(),label={Text("2. Lot Name")},singleLine=true,enabled=project.isNotBlank())}
+                item{OutlinedTextField(region,{region=it;division=""},Modifier.fillMaxWidth(),label={Text("3. Region")},singleLine=true,enabled=lot.isNotBlank())}
+                item{OutlinedTextField(division,{division=it},Modifier.fillMaxWidth(),label={Text("4. Division")},singleLine=true,enabled=region.isNotBlank())}
+                item{OutlinedTextField(schoolSearch,{schoolSearch=it},Modifier.fillMaxWidth(),label={Text("5. Search Schools by SID or Name")},singleLine=true,enabled=division.isNotBlank())}
+                item{OutlinedButton(onClick={scope.launch{runCatching{SupabaseApi.searchSchools(token,schoolSearch,project,lot,region,division)}.onSuccess{schools=it;pickedSchools=emptySet()}.onFailure{setNotice(it.message.orEmpty())}}},Modifier.fillMaxWidth(),enabled=division.isNotBlank()){Text("Search School Catalog")}}
                 item{Row(verticalAlignment=Alignment.CenterVertically){Text("Schools (${schools.size})",fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));TextButton(onClick={pickedSchools=if(pickedSchools.size==schools.size)emptySet() else schools.map{it.id}.toSet()}){Text("Select All / Unselect All")}}}
                 items(schools){s->Row(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(12.dp)).clickable{pickedSchools=if(s.id in pickedSchools)pickedSchools-s.id else pickedSchools+s.id}.padding(8.dp),verticalAlignment=Alignment.CenterVertically){
                     Checkbox(s.id in pickedSchools,{v->pickedSchools=if(v)pickedSchools+s.id else pickedSchools-s.id})
@@ -461,16 +461,16 @@ private fun PersonnelPanel(
                             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
                                 OutlinedButton(onClick={if(removeSubmission(selected,task))message="Local submission removed." else message="No local file found."},enabled=complete,modifier=Modifier.weight(1f)){Text("Remove",fontSize=10.sp)}
                                 OutlinedButton(onClick={
-                                    if(complete) removeSubmission(selected,task)
+                                    if(complete && task!="Others") removeSubmission(selected,task)
                                     val taskSchool=assignments.firstOrNull{it.schoolCatalogId==selected.schoolCatalogId && it.type==if(photo)"coverage" else "scanner"} ?: selected
                                     onGallery{uri->runCatching{saveImage(uri,taskSchool,task)}.onSuccess{onSaved(selected,task);message="Saved locally: $it"}.onFailure{message=it.message.orEmpty()}}
                                 },modifier=Modifier.weight(1f)){Text("Gallery",fontSize=10.sp)}
                                 Button(onClick={
-                                    if(complete) removeSubmission(selected,task)
+                                    if(complete && task!="Others") removeSubmission(selected,task)
                                     val taskSchool=assignments.firstOrNull{it.schoolCatalogId==selected.schoolCatalogId && it.type==if(photo)"coverage" else "scanner"} ?: selected
                                     if(photo) onCamera{b->runCatching{savePhoto(b,taskSchool,task)}.onSuccess{onSaved(selected,task);message="Saved locally: $it"}.onFailure{message=it.message.orEmpty()}}
                                     else onScanner{u->runCatching{savePdf(u,taskSchool,task)}.onSuccess{onSaved(selected,task);message="Saved locally: $it"}.onFailure{message=it.message.orEmpty()}}
-                                },modifier=Modifier.weight(1f)){Text(if(complete)"Retake" else "Capture",fontSize=10.sp)}
+                                },modifier=Modifier.weight(1f)){Text(if(complete && task!="Others")"Retake" else if(task=="Others")"Add File" else "Capture",fontSize=10.sp)}
                             }
                         }
                     }
