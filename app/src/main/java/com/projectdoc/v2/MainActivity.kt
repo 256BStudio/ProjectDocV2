@@ -594,7 +594,6 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
                 item{Text("Admin Control Center",color=Ink,fontSize=21.sp,fontWeight=FontWeight.Bold)}
                 item{Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){Metric("Active Personnel",metrics.optInt("personnel").toString(),Modifier.weight(1f));Metric("Active Lots",metrics.optInt("lots").toString(),Modifier.weight(1f))}}
                 item{Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){Metric("Assigned Schools",metrics.optInt("schools").toString(),Modifier.weight(1f));Metric("Drive Files",metrics.optInt("uploaded").toString(),Modifier.weight(1f))}}
-                item{Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){Metric("Pending Review",metrics.optInt("pending_review").toString(),Modifier.weight(1f));Metric("Failed Uploads",metrics.optInt("failed").toString(),Modifier.weight(1f))}}
                 item{Heading("Active School Assignments")}
                 item{OutlinedTextField(overviewSearch,{overviewSearch=it;overviewPage=0},Modifier.fillMaxWidth(),label={Text("Search Project, Lot, SID or School Name")},singleLine=true)}
                 val overviewRows = activeAssignments.groupBy { "${it.project}|${it.lot}|${it.schoolId}|${it.schoolName}" }.values.toList()
@@ -715,7 +714,7 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
                 if(notice.isNotBlank()) item{Text(notice,color=Navy,fontSize=11.sp)}
             }
         }
-        NavigationBar(containerColor=Color.White){tabs.forEach{t->NavigationBarItem(tab==t,{setTab(t)},icon={Icon(when(t){"Overview"->Icons.Default.Dashboard;"Assign Projects"->Icons.Default.Assignment;"Accounts"->Icons.Default.People;else->Icons.Default.Folder},t)},label={Text(t,fontSize=9.sp)})}}
+        NavigationBar(containerColor=Color.White){tabs.forEach{t->NavigationBarItem(tab==t,{setTab(t)},icon={Icon(when(t){"Overview"->Icons.Default.Dashboard;"Assign Projects"->Icons.Default.Assignment;"Accounts"->Icons.Default.People;else->Icons.Default.Folder},t)},label={Text(if(t=="Assign Projects")"Assign" else t,fontSize=9.sp)})}}
     }
 }
 
@@ -837,7 +836,7 @@ private fun PersonnelPanel(
             else->LazyColumn(Modifier.weight(1f).padding(14.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
                 item{OutlinedTextField(search,{search=it},Modifier.fillMaxWidth(),label={Text("Search Assigned Schools")},singleLine=true)}
                 item{Row(horizontalArrangement=Arrangement.spacedBy(5.dp)){listOf("All Schools","Incomplete","Submitted").forEach{v->FilterChip(filter==v,{filter=v},{Text(v,fontSize=10.sp)})}}}
-                items(visibleSchools){s->val completed=tasks.count{isDone(s,it)};val complete=tasks.isNotEmpty()&&completed==tasks.size;Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(14.dp)).padding(13.dp)){
+                items(visibleSchools){s->val completed=tasks.count{isDone(s,it)};val complete=tasks.isNotEmpty()&&completed==tasks.size;Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(24.dp)).border(1.dp,Color(0xFFD0D8E2),RoundedCornerShape(24.dp)).padding(13.dp)){
                     Text("${s.schoolId} - ${s.schoolName}",fontWeight=FontWeight.Bold,color=Ink,fontSize=13.sp);Text("${s.project} - ${s.lot}",color=Muted,fontSize=10.sp);Text("Region: ${s.region} • Division: ${s.division}",color=Muted,fontSize=10.sp)
                     Text("$completed of ${tasks.size} Completed",color=Navy,fontSize=10.sp,fontWeight=FontWeight.Bold)
                     Text("Status: ${if(complete)"Completed" else "Incomplete"}",color=if(complete)Green else Red,fontSize=11.sp,fontWeight=FontWeight.Bold)
@@ -860,7 +859,7 @@ private fun PersonnelPanel(
             }
             AlertDialog(onDismissRequest={instructionTask=""},title={Text(instructionTask)},text={Text(instruction)},confirmButton={TextButton(onClick={instructionTask=""}){Text("Got It")}})
         }
-        NavigationBar(containerColor=Color.White){listOf("Overview","Assigned Schools","Work").forEach{v->NavigationBarItem(tab==v,{if(v!="Work"||selected!=null)setTab(v)},icon={Icon(when(v){"Overview"->Icons.Default.Dashboard;"Assigned Schools"->Icons.Default.School;else->Icons.Default.Work},v)},label={Text(v,fontSize=9.sp)})}}
+        NavigationBar(containerColor=Color.White){listOf("Overview","Assigned Schools","Work").forEach{v->NavigationBarItem(tab==v,{if(v!="Work"||selected!=null)setTab(v)},icon={Icon(when(v){"Overview"->Icons.Default.Dashboard;"Assigned Schools"->Icons.Default.School;else->Icons.Default.Work},v)},label={Text(if(v=="Assigned Schools")"Assigned" else v,fontSize=9.sp)})}}
     }
 }
 
