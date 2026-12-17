@@ -216,7 +216,7 @@ class MainActivity : ComponentActivity() {
     }
     private fun storeGallery(src:Uri,s:SchoolAssignment,t:String):String {
         val name=fileBase(s,t)+".jpg"
-        val values=ContentValues().apply { put(MediaStore.Images.Media.DISPLAY_NAME,name); put(MediaStore.Images.Media.MIME_TYPE,"image/jpeg"); put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/ProjectDocV2/${clean(s.project)}/${clean(s.project)}_${clean(s.schoolId)}_${clean(s.schoolName)}"); put(MediaStore.Images.Media.IS_PENDING,1) }
+        val values=ContentValues().apply { put(MediaStore.Images.Media.DISPLAY_NAME,name); put(MediaStore.Images.Media.MIME_TYPE,"image/jpeg"); put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/ProjectDocV2/${clean(s.project)}/${clean(s.lot)}/${clean(s.region)}/${clean(s.division)}/${clean(s.project)}_${clean(s.schoolId)}_${clean(s.schoolName)}/PHOTO COVERAGE"); put(MediaStore.Images.Media.IS_PENDING,1) }
         val dest=contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values) ?: error("Cannot create photo")
         val bitmap=contentResolver.openInputStream(src)?.use { BitmapFactory.decodeStream(it) } ?: error("Cannot decode selected image")
         val compressed=ByteArrayOutputStream()
