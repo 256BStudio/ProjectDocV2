@@ -105,8 +105,69 @@ object SupabaseApi {
         }
     }
 
-    suspend fun adminAction(token: String, action: JSONObject): JSONObject =
-        JSONObject(execute(request("/functions/v1/projectdoc-admin", token, "POST", action.toString())))
+    suspend fun adminAction(token: String, action: JSONObject): JSONObject {
+        val kind = action.optString("action")
+        when (kind) {
+            "create_personnel" -> {
+                val body = JSONObject().put("display_name", action.optString("full_name"))
+                    .put("username", action.optString("username")).put("password", action.optString("password"))
+                    .put("role", action.optString("role"))
+                return JSONObject(execute(request("/functions/v1/create-field-user", token, "POST", body.toString())))
+            }
+            "set_active" -> {
+                val id = action.optString("profile_id")
+                execute(request("/rest/v1/profiles?id=eq.$id", token, "PATCH",
+                    JSONObject().put("is_active", action.optBoolean("is_active")).toString()))
+                return JSONObject().put("success", true)
+            }
+            "remove_account" -> {
+                val id = action.optString("profile_id")
+                execute(request("/rest/v1/profiles?id=eq.$id", token, "PATCH", JSONObject().put("is_active", false).toString()))
+                execute(request("/rest/v1/assignments?assigned_to=eq.$id", token, "PATCH", JSONObject().put("is_active", false).toString()))
+                return JSONObject().put("success", true).put("preserved_submissions", true)
+            }
+            "remove_assignments" -> {
+                val id = action.optString("profile_id")
+                val school = action.optLong("school_catalog_id", 0L)
+                val suffix = if (school > 0) "&school_catalog_id=eq.$school" else ""
+                execute(request("/rest/v1/assignments?assigned_to=eq.$id$suffix", token, "PATCH", JSONObject().put("is_active", false).toString()))
+                return JSONObject().put("success", true)
+            }
+            "assign_schools" -> {
+                val ids = action.optJSONArray("profile_ids") ?: JSONArray()
+                val schoolIds = action.optJSONArray("school_catalog_ids") ?: JSONArray()
+                if (ids.length() == 0 || schoolIds.length() == 0) throw IllegalArgumentException("Select personnel and schools first.")
+                val people = personnel(token).associateBy { it.id }
+                val schoolValues = (0 until schoolIds.length()).map { schoolIds.getLong(it) }
+                val profileValues = (0 until ids.length()).map { ids.getString(it) }
+                val schoolFilter = schoolValues.joinToString(",")
+                val peopleFilter = profileValues.joinToString(",")
+                val existing = JSONArray(execute(request(
+                    "/rest/v1/assignments?select=school_catalog_id,assigned_to,assignment_type&assigned_to=in.($peopleFilter)&school_catalog_id=in.($schoolFilter)",
+                    token
+                )))
+                val known = mutableSetOf<String>()
+                for (i in 0 until existing.length()) {
+                    val row = existing.getJSONObject(i)
+                    known += "${row.optLong("school_catalog_id")}:${row.optString("assigned_to")}:${row.optString("assignment_type")}"
+                }
+                val rows = JSONArray()
+                for (id in profileValues) {
+                    val person = people[id] ?: continue
+                    if (!person.active || person.role == "admin") continue
+                    val types = when (person.role) { "field" -> listOf("coverage", "scanner"); "coverage" -> listOf("coverage"); "scanner" -> listOf("scanner"); else -> emptyList() }
+                    for (schoolId in schoolValues) for (type in types) {
+                        if ("${schoolId}:$id:$type" !in known) rows.put(JSONObject()
+                            .put("school_catalog_id", schoolId).put("assigned_to", id)
+                            .put("assignment_type", type).put("is_active", true))
+                    }
+                }
+                if (rows.length() > 0) execute(request("/rest/v1/assignments", token, "POST", rows.toString()))
+                return JSONObject().put("success", true).put("assignments_created", rows.length())
+            }
+        }
+        throw IllegalArgumentException("Unsupported administrator action.")
+    }
 
     suspend fun adminOverview(token: String): JSONObject {
         val profiles = JSONArray(execute(request("/rest/v1/profiles?select=id&is_active=eq.true", token)))
