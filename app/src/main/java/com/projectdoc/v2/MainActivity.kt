@@ -123,7 +123,17 @@ class MainActivity : ComponentActivity() {
         val name=fileBase(s,t)+".jpg"
         val values=ContentValues().apply { put(MediaStore.Images.Media.DISPLAY_NAME,name); put(MediaStore.Images.Media.MIME_TYPE,"image/jpeg"); put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/ProjectDocV2/${clean(s.project)}/${clean(s.schoolId)}_${clean(s.schoolName)}"); put(MediaStore.Images.Media.IS_PENDING,1) }
         val dest=contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values) ?: error("Cannot create photo")
-        contentResolver.openInputStream(src).use { input -> contentResolver.openOutputStream(dest).use { output -> if(input==null||output==null) error("Cannot read selected image"); input.copyTo(output) } }
+        val bitmap=contentResolver.openInputStream(src)?.use { BitmapFactory.decodeStream(it) } ?: error("Cannot decode selected image")
+        val compressed=ByteArrayOutputStream()
+        var quality=92
+        do {
+            compressed.reset()
+            bitmap.compress(Bitmap.CompressFormat.JPEG,quality,compressed)
+            quality-=8
+        } while(compressed.size()>9_900_000 && quality>=64)
+        bitmap.recycle()
+        if(compressed.size()>9_900_000) { contentResolver.delete(dest,null,null); error("Photo exceeds the 9.9 MB limit.") }
+        contentResolver.openOutputStream(dest).use { output -> if(output==null) error("Cannot save selected image"); output.write(compressed.toByteArray()) }
         values.clear(); values.put(MediaStore.Images.Media.IS_PENDING,0); contentResolver.update(dest,values,null,null)
         addPending(s,t,name,"image/jpeg",dest.toString()); return name
     }
@@ -131,6 +141,7 @@ class MainActivity : ComponentActivity() {
         val dir=File(getExternalFilesDir(android.os.Environment.DIRECTORY_DOCUMENTS),"ProjectDocV2/${clean(s.project)}/${clean(s.schoolId)}_${clean(s.schoolName)}")
         dir.mkdirs(); val name=fileBase(s,t)+".pdf"; val file=File(dir,name)
         contentResolver.openInputStream(src).use { input -> FileOutputStream(file).use { output -> if(input==null) error("Cannot read scanned PDF"); input.copyTo(output) } }
+        if(file.length()>9_900_000) { file.delete(); error("Scanned PDF exceeds the 9.9 MB limit. Reduce page count or rescan at a lower size.") }
         addPending(s,t,name,"application/pdf",file.absolutePath); return name
     }
 }
