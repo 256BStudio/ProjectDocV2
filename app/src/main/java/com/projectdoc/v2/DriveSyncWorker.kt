@@ -29,16 +29,31 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         try {
             val queue = JSONArray(prefs.getString("pending_files", "[]"))
-            if (queue.length() == 0) return@withContext Result.success()
-
-            val account = GoogleSignIn.getLastSignedInAccount(applicationContext)?.account
-                ?: return@withContext Result.failure()
+            val deletes = JSONArray(prefs.getString("delete_queue", "[]"))
+            if (queue.length() == 0 && deletes.length() == 0) return@withContext Result.success()
+            val account = GoogleSignIn.getLastSignedInAccount(applicationContext)?.account ?: return@withContext Result.failure()
             val googleToken = GoogleAuthUtil.getToken(applicationContext, account, "oauth2:https://www.googleapis.com/auth/drive")
-            val supabaseToken = prefs.getString("access_token", "").orEmpty()
+            var supabaseToken = prefs.getString("access_token", "").orEmpty()
             if (supabaseToken.isBlank()) return@withContext Result.retry()
+            supabaseToken = refreshSupabaseToken(supabaseToken)
+
+            var failed = false
+            val remainingDeletes = JSONArray()
+            for (i in 0 until deletes.length()) {
+                val item = deletes.getJSONObject(i)
+                try {
+                    val fileId = item.optString("drive_file_id")
+                    if (fileId.isNotBlank()) deleteDriveFile(fileId, googleToken)
+                    val submissionId = item.optString("submission_id")
+                    if (submissionId.isNotBlank()) markSubmissionDeleted(submissionId, supabaseToken)
+                } catch (_: Exception) {
+                    failed = true
+                    remainingDeletes.put(item)
+                }
+            }
+            prefs.edit().putString("delete_queue", remainingDeletes.toString()).commit()
 
             val remaining = JSONArray()
-            var failed = false
             for (i in 0 until queue.length()) {
                 val item = queue.getJSONObject(i)
                 try {
@@ -46,36 +61,28 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                     val bytes = if (localUri.startsWith("content://")) {
                         applicationContext.contentResolver.openInputStream(Uri.parse(localUri))?.use { it.readBytes() }
                             ?: throw IllegalStateException("Local file is missing.")
-                    } else {
-                        File(localUri).takeIf { it.exists() }?.readBytes() ?: throw IllegalStateException("Local file is missing.")
-                    }
+                    } else File(localUri).takeIf { it.exists() }?.readBytes() ?: throw IllegalStateException("Local file is missing.")
                     if (bytes.size > 9_900_000) throw IllegalStateException("File exceeds the 9.9 MB limit.")
 
                     var driveFileId = item.optString("drive_file_id")
                     var driveUrl = item.optString("drive_web_url")
                     var folderId = item.optString("drive_folder_id")
                     var folderPath = item.optString("drive_folder_path")
-
                     if (driveFileId.isBlank()) {
                         val segments = listOf(
                             item.optString("project"), item.optString("lot"), item.optString("region"),
                             item.optString("division"), "${item.optString("school_id")}_${item.optString("school_name")}",
                             if (item.optString("mime_type").startsWith("image/")) "PHOTO COVERAGE" else "SCANNED DOCUMENTS"
                         ).map { it.ifBlank { "Uncategorized" } }
-
                         var parent = BuildConfig.DRIVE_ROOT_FOLDER_ID
                         val path = mutableListOf("ProjectDocV2")
-                        for (segment in segments) {
-                            parent = findOrCreateFolder(parent, segment, googleToken)
-                            path += segment
-                        }
+                        for (segment in segments) { parent = findOrCreateFolder(parent, segment, googleToken); path += segment }
                         folderId = parent
                         folderPath = path.joinToString("/")
                         val uploaded = upload(parent, item.optString("file_name"), item.optString("mime_type"), bytes, googleToken)
                         driveFileId = uploaded.optString("id")
                         driveUrl = uploaded.optString("webViewLink")
                         if (driveFileId.isBlank()) throw IllegalStateException("Drive did not return a file ID.")
-
                         item.put("drive_file_id", driveFileId).put("drive_web_url", driveUrl)
                             .put("drive_folder_id", folderId).put("drive_folder_path", folderPath)
                         val checkpoint = JSONArray()
@@ -89,28 +96,54 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                         .put("category", item.getString("task"))
                         .put("file_name", item.getString("file_name"))
                         .put("mime_type", item.optString("mime_type"))
-                        .put("drive_file_id", driveFileId)
-                        .put("drive_web_url", driveUrl)
-                        .put("drive_folder_id", folderId)
-                        .put("drive_folder_path", folderPath)
-                        .put("local_uri", localUri)
-                        .put("file_size_bytes", bytes.size)
-                        .put("sync_status", "synced")
-                    if (!submissionExists(driveFileId, supabaseToken)) insertSubmission(submission, supabaseToken)
+                        .put("drive_file_id", driveFileId).put("drive_web_url", driveUrl)
+                        .put("drive_folder_id", folderId).put("drive_folder_path", folderPath)
+                        .put("local_uri", localUri).put("file_size_bytes", bytes.size).put("sync_status", "synced")
+                    val submissionId = submissionExists(driveFileId, supabaseToken) ?: insertSubmission(submission, supabaseToken)
+                    saveCompleted(item, submissionId, driveFileId, driveUrl, folderId, folderPath)
                 } catch (e: UserRecoverableAuthException) {
                     throw e
-                } catch (e: Exception) {
+                } catch (_: Exception) {
                     failed = true
                     remaining.put(item)
                 }
             }
             prefs.edit().putString("pending_files", remaining.toString()).commit()
-            if (failed || remaining.length() > 0) Result.retry() else Result.success()
-        } catch (e: UserRecoverableAuthException) {
+            if (failed || remaining.length() > 0 || remainingDeletes.length() > 0) Result.retry() else Result.success()
+        } catch (_: UserRecoverableAuthException) {
             Result.failure()
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             Result.retry()
         }
+    }
+
+    private fun refreshSupabaseToken(current: String): String {
+        val refresh = prefs.getString("refresh_token", "").orEmpty()
+        if (refresh.isBlank()) return current
+        val body = JSONObject().put("refresh_token", refresh).toString().toRequestBody(jsonType)
+        val request = Request.Builder().url("${BuildConfig.SUPABASE_URL.trimEnd('/')}/auth/v1/token?grant_type=refresh_token")
+            .header("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY).post(body).build()
+        return http.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return@use current
+            val data = JSONObject(response.body?.string().orEmpty())
+            val access = data.optString("access_token", current)
+            prefs.edit().putString("access_token", access).putString("refresh_token", data.optString("refresh_token", refresh)).commit()
+            access
+        }
+    }
+
+    private fun saveCompleted(item: JSONObject, submissionId: String, fileId: String, webUrl: String, folderId: String, folderPath: String) {
+        val all = JSONArray(prefs.getString("completed_files", "[]"))
+        val record = JSONObject(item.toString()).put("submission_id", submissionId).put("drive_file_id", fileId)
+            .put("drive_web_url", webUrl).put("drive_folder_id", folderId).put("drive_folder_path", folderPath)
+        var replaced = false
+        val next = JSONArray()
+        for (i in 0 until all.length()) {
+            val old = all.getJSONObject(i)
+            if (old.optString("drive_file_id") == fileId) { next.put(record); replaced = true } else next.put(old)
+        }
+        if (!replaced) next.put(record)
+        prefs.edit().putString("completed_files", next.toString()).commit()
     }
 
     private fun findOrCreateFolder(parentId: String, name: String, token: String): String {
@@ -124,9 +157,7 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
         }
         val found = response.optJSONArray("files")
         if (found != null && found.length() > 0) return found.getJSONObject(0).getString("id")
-
-        val metadata = JSONObject().put("name", name).put("mimeType", "application/vnd.google-apps.folder")
-            .put("parents", JSONArray().put(parentId))
+        val metadata = JSONObject().put("name", name).put("mimeType", "application/vnd.google-apps.folder").put("parents", JSONArray().put(parentId))
         val created = http.newCall(Request.Builder().url("https://www.googleapis.com/drive/v3/files?fields=id")
             .header("Authorization", "Bearer $token").post(metadata.toString().toRequestBody(jsonType)).build()).execute().use {
             val raw = it.body?.string().orEmpty()
@@ -155,28 +186,44 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
         }
     }
 
-    private fun submissionExists(fileId: String, token: String): Boolean {
-        val url="${BuildConfig.SUPABASE_URL.trimEnd('/')}/rest/v1/submissions?select=id&drive_file_id=eq.${URLEncoder.encode(fileId,"UTF-8")}&limit=1"
-        val request=Request.Builder().url(url).header("apikey",BuildConfig.SUPABASE_PUBLISHABLE_KEY)
-            .header("Authorization","Bearer $token").get().build()
+    private fun submissionExists(fileId: String, token: String): String? {
+        val url = "${BuildConfig.SUPABASE_URL.trimEnd('/')}/rest/v1/submissions?select=id&drive_file_id=eq.${URLEncoder.encode(fileId, "UTF-8")}&limit=1"
+        val request = Request.Builder().url(url).header("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY).header("Authorization", "Bearer $token").get().build()
         return http.newCall(request).execute().use { response ->
-            if(!response.isSuccessful) throw IllegalStateException("Unable to verify uploaded file record.")
-            val rows=JSONArray(response.body?.string().orEmpty())
-            rows.length()>0
+            if (!response.isSuccessful) throw IllegalStateException("Unable to verify uploaded file record.")
+            val rows = JSONArray(response.body?.string().orEmpty())
+            if (rows.length() > 0) rows.getJSONObject(0).optString("id") else null
         }
     }
 
-    private fun insertSubmission(data: JSONObject, token: String) {
-        val request = Request.Builder()
-            .url("${BuildConfig.SUPABASE_URL.trimEnd('/')}/rest/v1/submissions")
-            .header("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
-            .header("Authorization", "Bearer $token")
-            .header("Content-Type", "application/json")
-            .header("Prefer", "return=minimal")
-            .post(data.toString().toRequestBody(jsonType))
-            .build()
+    private fun insertSubmission(data: JSONObject, token: String): String {
+        val request = Request.Builder().url("${BuildConfig.SUPABASE_URL.trimEnd('/')}/rest/v1/submissions")
+            .header("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY).header("Authorization", "Bearer $token")
+            .header("Content-Type", "application/json").header("Prefer", "return=representation")
+            .post(data.toString().toRequestBody(jsonType)).build()
+        return http.newCall(request).execute().use {
+            val raw = it.body?.string().orEmpty()
+            if (!it.isSuccessful) throw IllegalStateException("Submission record failed (${it.code}): $raw")
+            JSONArray(raw).optJSONObject(0)?.optString("id").orEmpty()
+        }
+    }
+
+    private fun deleteDriveFile(fileId: String, token: String) {
+        val request = Request.Builder().url("https://www.googleapis.com/drive/v3/files/${URLEncoder.encode(fileId, "UTF-8")}")
+            .header("Authorization", "Bearer $token").delete().build()
         http.newCall(request).execute().use {
-            if (!it.isSuccessful) throw IllegalStateException("Submission record failed (${it.code}): ${it.body?.string().orEmpty()}")
+            if (!it.isSuccessful && it.code != 404) throw IllegalStateException("Drive delete failed (${it.code}).")
+        }
+    }
+
+    private fun markSubmissionDeleted(id: String, token: String) {
+        val now = java.time.Instant.now().toString()
+        val body = JSONObject().put("deleted_at", now).put("sync_status", "deleted").put("updated_at", now)
+        val request = Request.Builder().url("${BuildConfig.SUPABASE_URL.trimEnd('/')}/rest/v1/submissions?id=eq.${URLEncoder.encode(id, "UTF-8")}")
+            .header("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY).header("Authorization", "Bearer $token")
+            .header("Content-Type", "application/json").patch(body.toString().toRequestBody(jsonType)).build()
+        http.newCall(request).execute().use {
+            if (!it.isSuccessful) throw IllegalStateException("Unable to update deleted submission record.")
         }
     }
 }
