@@ -266,6 +266,7 @@
         <button class="btn btn-primary" onclick="saveProjectDocAccount('${esc(account.id)}')">Save Changes</button>
         <button class="btn btn-tonal" onclick="NativeProjectDocSetActive('${esc(account.id)}',${!account.active})">${account.active?"Disable Account":"Enable Account"}</button>
         <button class="btn btn-danger" onclick="NativeProjectDocRemoveAccount('${esc(account.id)}')">Remove Account</button>
+        ${(account.assignedProjects||[]).length?'<button class="btn btn-danger" style="grid-column:1 / -1;" onclick="NativeProjectDocClearAssignments(\''+esc(account.id)+'\')">Clear All Assignments</button>':''}
       </div>`);
   };
 
@@ -276,11 +277,28 @@
   };
   window.NativeProjectDocSetActive = function (id,active) { Native.setAccountActive(id,active); closeModal(); };
   window.NativeProjectDocRemoveAccount = function (id) { Native.removeAccount(id); closeModal(); };
+  window.NativeProjectDocClearAssignments = function (id) { Native.clearAssignments(id); closeModal(); };
   window.clearProjectDocAssignments = function (id) { Native.clearAssignments(id); };
 
   window.adminFilesHTML = function () {
     const query = (state.fileSearch || "").toLowerCase();
-    const schools = state.schools.filter(s => `${s.project} ${s.lot} ${s.id} ${s.name}`.toLowerCase().includes(query));
+    const grouped = new Map();
+    state.files.forEach(file => {
+      const key = `${file.schoolId}|${file.project}|${file.lot}`;
+      if (!grouped.has(key)) grouped.set(key, {
+        id:String(file.schoolId),name:file.schoolName,project:file.project,lot:file.lot,
+        region:file.region,division:file.division,files:0
+      });
+      grouped.get(key).files++;
+    });
+    state.schools.forEach(s => {
+      const key = `${s.id}|${s.project}|${s.lot}`;
+      if (!grouped.has(key)) grouped.set(key,{id:String(s.id),name:s.name,project:s.project,
+        lot:s.lot,region:s.region,division:s.division,files:0});
+    });
+    const schools = [...grouped.values()].filter(s =>
+      `${s.project} ${s.lot} ${s.id} ${s.name}`.toLowerCase().includes(query)
+    );
     return `
       <div class="curved-box">
         <div class="box-title" style="margin-bottom:4px;">School Files</div>
@@ -289,21 +307,28 @@
           oninput="state.fileSearch=this.value;renderContent();" />
         <div class="list-stack">
           ${schools.slice(0,40).map(s=>{
-            const files = state.files.filter(f=>String(f.schoolId)===String(s.id) && f.project===s.project && f.lot===s.lot);
-            const complete = isComplete(s,"field");
-            return `<div class="list-item" style="cursor:pointer;" onclick="openSchoolFilesModal('${esc(s.id)}')">
-              <div class="list-item-row"><div class="item-title">(${esc(s.id)}) ${esc(s.name)}</div><span class="badge ${complete?'badge-green':'badge-red'}">${complete?'Completed':'Incomplete'}</span></div>
-              <div class="item-sub">${files.length} uploaded file(s) • Tap to view</div>
+            const assigned = state.schools.find(x=>String(x.id)===String(s.id) && x.project===s.project && x.lot===s.lot);
+            const complete = assigned ? isComplete(assigned,"field") : false;
+            const badge = assigned ? (complete?'<span class="badge badge-green">Completed</span>':'<span class="badge badge-red">Incomplete</span>')
+              : '<span class="badge badge-blue">Files Stored</span>';
+            return `<div class="list-item" style="cursor:pointer;" onclick="openSchoolFilesModal('${esc(s.id)}','${esc(s.project)}','${esc(s.lot)}')">
+              <div class="list-item-row"><div class="item-title">(${esc(s.id)}) ${esc(s.name)}</div>${badge}</div>
+              <div class="item-sub">${s.files} uploaded file(s) • Tap to view</div>
             </div>`;
           }).join("")}
+          ${schools.length===0?'<div class="item-sub">No matching schools or uploaded files.</div>':''}
         </div>
       </div>`;
   };
 
-  window.openSchoolFilesModal = function (sid) {
-    const school = state.schools.find(s=>String(s.id)===String(sid));
-    if (!school) return;
-    const files = state.files.filter(f=>String(f.schoolId)===String(sid) && f.project===school.project && f.lot===school.lot);
+  window.openSchoolFilesModal = function (sid,project,lot) {
+    const files = state.files.filter(f=>String(f.schoolId)===String(sid) &&
+      (!project || f.project===project) && (!lot || f.lot===lot));
+    const assigned = state.schools.find(s=>String(s.id)===String(sid) &&
+      (!project || s.project===project) && (!lot || s.lot===lot));
+    const first = files[0];
+    const school = assigned || (first ? {id:sid,name:first.schoolName,project:first.project,lot:first.lot} : null);
+    if (!school) { showToast("No school record or uploaded files found."); return; }
     openModal(`
       <div class="box-title" style="margin-bottom:4px;">${esc(school.name)}</div>
       <div class="item-sub" style="margin-bottom:12px;">ID: ${esc(school.id)} • ${files.length} file(s)</div>
@@ -321,6 +346,7 @@
       </div>
       <button class="btn btn-primary" onclick="closeModal()">Close</button>`);
   };
+
   window.connectProjectDocDrive = function () { Native.connectDrive(); };
   window.NativeProjectDocReview = function (id,status) { Native.reviewFile(id,status); closeModal(); };
   window.NativeProjectDocOpenFile = function (encoded) { try { Native.openFile(decodeURIComponent(encoded)); } catch (_) {} };
