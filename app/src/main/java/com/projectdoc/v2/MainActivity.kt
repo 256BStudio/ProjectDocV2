@@ -347,6 +347,11 @@ private fun ProjectDocApp(
     }) }
     var pending by remember { mutableIntStateOf(JSONArray(prefs.getString("pending_files","[]")).length()) }
     val scope= rememberCoroutineScope()
+    val pendingJson=prefs.getString("pending_files","[]").orEmpty()
+    val uploadedFileCount=remember(resumeCounter) {
+        val rows=JSONArray(prefs.getString("completed_files","[]"))
+        (0 until rows.length()).count { rows.optJSONObject(it)?.optString("drive_file_id").orEmpty().isNotBlank() }
+    }
     LaunchedEffect(resumeCounter) {
         pending=JSONArray(prefs.getString("pending_files","[]")).length()
         done=buildSet {
@@ -438,7 +443,7 @@ private fun ProjectDocApp(
         } }
     } else if(profile!!.role=="admin") AdminPanel(profile!!,token,online,tab,{tab=it},notice,{notice=it},scope) {
         prefs.edit().remove("profile").remove("access_token").remove("refresh_token").remove("cached_assignments").apply(); profile=null; token=""; assignments=emptyList()
-    } else PersonnelPanel(profile!!,assignments,online,pending,driveAccount,onConnectDrive,tab,{tab=it},selectedSchool,{selectedSchool=it;tab="Work"},
+    } else PersonnelPanel(profile!!,assignments,online,pending,pendingJson,uploadedFileCount,driveAccount,onConnectDrive,tab,{tab=it},selectedSchool,{selectedSchool=it;tab="Work"},
         onSignOut={prefs.edit().remove("profile").remove("access_token").remove("refresh_token").remove("cached_assignments").apply();profile=null;token="";assignments=emptyList()},
         onCamera=onCamera,onGallery=onGallery,onScanner=onScanner,savePhoto=savePhoto,saveImage=saveImage,savePdf=savePdf,removeSubmission={ school,task -> val removed=removeSubmission(school,task); if(removed) done=done-"${school.schoolCatalogId}:$task"; pending=JSONArray(prefs.getString("pending_files","[]")).length(); removed },
         isDone={ school,task -> "${school.schoolCatalogId}:$task" in done },
@@ -720,7 +725,7 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
 
 @Composable
 private fun PersonnelPanel(
-    p:DocProfile,assignments:List<SchoolAssignment>,online:Boolean,pending:Int,driveAccount:String,onConnectDrive:()->Unit,tab:String,setTab:(String)->Unit,
+    p:DocProfile,assignments:List<SchoolAssignment>,online:Boolean,pending:Int,pendingJson:String,uploadedCount:Int,driveAccount:String,onConnectDrive:()->Unit,tab:String,setTab:(String)->Unit,
     selected:SchoolAssignment?,select:(SchoolAssignment)->Unit,onSignOut:()->Unit,
     onCamera:(((String)->Unit)->Unit),onGallery:(((Uri)->Unit)->Unit),onScanner:((String,Int,(Uri)->Unit)->Unit),
     savePhoto:(String,SchoolAssignment,String)->String,saveImage:(Uri,SchoolAssignment,String)->String,savePdf:(Uri,SchoolAssignment,String,String)->String,removeSubmission:(SchoolAssignment,String)->Boolean,
@@ -731,6 +736,25 @@ private fun PersonnelPanel(
     val schools=assignments.filter{(p.role=="field")||(canPhoto&&it.type=="coverage")||(canScan&&it.type=="scanner")}.distinctBy{it.schoolCatalogId}
     val tasks=buildList{if(canPhoto)addAll(listOf("Package/Item","Receiving Personnel","Delivery Signage"));if(canScan)addAll(listOf("Delivery Receipt (DR)","Inspection and Acceptance Report (IAR)","Inventory Transfer Report (ITR)","Certificate of Complete Delivery (CCD)","Others"))}
     var page by remember{mutableIntStateOf(0)}
+    var queueExpanded by remember{mutableStateOf(false)}
+    var queuePage by remember{mutableIntStateOf(0)}
+    val pendingBySchool=remember(pendingJson) {
+        val rows=JSONArray(pendingJson)
+        val grouped=linkedMapOf<String,JSONObject>()
+        for(i in 0 until rows.length()) {
+            val row=rows.optJSONObject(i) ?: continue
+            val key=row.optString("school_catalog_id").ifBlank { row.optString("school_id") }
+            val entry=grouped.getOrPut(key) {
+                JSONObject().put("school_id",row.optString("school_id"))
+                    .put("school_name",row.optString("school_name")).put("project",row.optString("project"))
+                    .put("files",0)
+            }
+            entry.put("files",entry.optInt("files")+1)
+        }
+        grouped.values.toList()
+    }
+    val queuePages=maxOf(1,(pendingBySchool.size+19)/20)
+    val visibleQueue=if(queueExpanded) pendingBySchool.drop(queuePage*20).take(20) else pendingBySchool.take(5)
     LaunchedEffect(search,filter){page=0}
     val shown=schools.filter{s->
         (search.isBlank()||listOf(s.project,s.lot,s.schoolId,s.schoolName,s.region,s.division).any{it.contains(search,true)}) &&
@@ -825,12 +849,79 @@ private fun PersonnelPanel(
                 }
             }
         } else when(tab){
-            "Overview"->LazyColumn(Modifier.weight(1f).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                item{Heading("Field Operations")}
-                item{Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){Metric("Assigned Schools",schools.size.toString(),Modifier.weight(1f));Metric("Pending Uploads",pending.toString(),Modifier.weight(1f))}}
-                item{Heading("Google Drive Sync")}
-                item{Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(14.dp)).padding(14.dp)){Text(if(driveAccount.isBlank())"Drive account: Disconnected" else "Drive account: Connected",color=if(driveAccount.isBlank())Red else Green,fontWeight=FontWeight.Bold);Text(if(driveAccount.isBlank())"Connect the Google account to sync pending files to the shared ProjectDocV2 folder." else driveAccount,fontSize=11.sp,color=Muted);OutlinedButton(onClick=onConnectDrive){Text(if(driveAccount.isBlank())"Connect Google Drive" else "Reconnect Google Drive")}}}
-                item{Heading("Offline Upload Queue")};item{Text("$pending File(s) Waiting on This Phone",color=Muted,fontSize=12.sp)}
+            "Overview"->LazyColumn(Modifier.weight(1f).padding(12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                item{
+                    Row(horizontalArrangement=Arrangement.spacedBy(9.dp)) {
+                        Metric("Total Assigned Schools",schools.size.toString(),Modifier.weight(1f))
+                        Metric("Total Synced / Uploaded",uploadedCount.toString(),Modifier.weight(1f))
+                    }
+                }
+                item{
+                    Row(horizontalArrangement=Arrangement.spacedBy(9.dp)) {
+                        Metric("Unsynced / Pending",pending.toString(),Modifier.weight(1f))
+                        Column(Modifier.weight(1f).background(Color(0xFFEEF2F6),RoundedCornerShape(18.dp))
+                            .border(1.dp,Color(0xFFD0D8E2),RoundedCornerShape(18.dp)).padding(11.dp),
+                            verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                            Row(verticalAlignment=Alignment.CenterVertically) {
+                                Text("Google Drive",fontSize=11.sp,fontWeight=FontWeight.Bold,color=Ink,modifier=Modifier.weight(1f))
+                                Box(Modifier.size(8.dp).background(if(driveAccount.isBlank())Red else Green,RoundedCornerShape(50.dp)))
+                            }
+                            Text(if(driveAccount.isBlank())"Disconnected" else "Connected",fontSize=11.sp,
+                                color=if(driveAccount.isBlank())Red else Green,fontWeight=FontWeight.Bold)
+                            OutlinedButton(onClick=onConnectDrive,contentPadding=PaddingValues(horizontal=8.dp,vertical=5.dp)) {
+                                Text(if(driveAccount.isBlank())"Sign In Google" else "Reconnect",fontSize=9.sp)
+                            }
+                        }
+                    }
+                }
+                item{
+                    Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(24.dp))
+                        .border(1.dp,Color(0xFFD0D8E2),RoundedCornerShape(24.dp)).padding(15.dp),
+                        verticalArrangement=Arrangement.spacedBy(9.dp)) {
+                        Row(verticalAlignment=Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Offline Upload Queue",fontSize=14.sp,fontWeight=FontWeight.Bold,color=Ink)
+                                Text("$pending File(s) Waiting",fontSize=11.sp,color=Muted,
+                                    fontStyle=androidx.compose.ui.text.font.FontStyle.Italic)
+                            }
+                            if(pending>0) Text("LOCAL",fontSize=9.sp,fontWeight=FontWeight.Bold,color=Navy,
+                                modifier=Modifier.background(Color(0xFFE6EEFF),RoundedCornerShape(999.dp)).padding(horizontal=8.dp,vertical=4.dp))
+                        }
+                        if(visibleQueue.isEmpty()) {
+                            Text("No pending files on this phone.",color=Muted,fontSize=11.sp,
+                                modifier=Modifier.fillMaxWidth().padding(vertical=8.dp),
+                                textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+                        } else {
+                            visibleQueue.forEach { q ->
+                                Column(Modifier.fillMaxWidth().background(Color(0xFFEEF2F6),RoundedCornerShape(12.dp))
+                                    .border(1.dp,Color(0xFFD0D8E2),RoundedCornerShape(12.dp)).padding(10.dp),
+                                    verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                                    Row(verticalAlignment=Alignment.CenterVertically) {
+                                        Text("(${q.optString("school_id")}) ${q.optString("school_name")}",
+                                            color=Ink,fontSize=12.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
+                                        Text("${q.optInt("files")} Waiting",color=Color(0xFF9A5700),fontSize=10.sp,fontWeight=FontWeight.Bold)
+                                    }
+                                    Text("Phone Storage > ${q.optString("project")}_${q.optString("school_id")}_${q.optString("school_name")}",
+                                        color=Muted,fontSize=10.sp,fontStyle=androidx.compose.ui.text.font.FontStyle.Italic)
+                                }
+                            }
+                        }
+                        if(pendingBySchool.size>5) {
+                            TextButton(onClick={queueExpanded=!queueExpanded;queuePage=0},modifier=Modifier.fillMaxWidth()) {
+                                Text(if(queueExpanded)"Show Less ▲" else "Show All (${pendingBySchool.size}) ▼")
+                            }
+                        }
+                        if(queueExpanded&&queuePages>1) {
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
+                                Text("Page ${queuePage+1} of $queuePages",fontSize=10.sp,color=Muted)
+                                Row {
+                                    TextButton(onClick={queuePage=(queuePage-1).coerceAtLeast(0)},enabled=queuePage>0){Text("Previous")}
+                                    TextButton(onClick={queuePage=(queuePage+1).coerceAtMost(queuePages-1)},enabled=queuePage<queuePages-1){Text("Next")}
+                                }
+                            }
+                        }
+                    }
+                }
                 if(message.isNotBlank())item{Text(message,color=Navy,fontSize=11.sp)}
             }
             else->LazyColumn(Modifier.weight(1f).padding(14.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
