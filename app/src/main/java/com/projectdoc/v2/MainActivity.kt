@@ -323,8 +323,7 @@ private fun IntroScreen() {
     val logoOffset by animateDpAsState(if(showWord) (-28).dp else 0.dp, animationSpec=tween(650), label="pdMove")
     Box(Modifier.fillMaxSize().background(Color.Black),contentAlignment=Alignment.Center) {
         Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            Text("PD",color=Color.White,fontSize=62.sp,fontWeight=FontWeight.Black,
-                modifier=Modifier.offset(y=logoOffset).then(Modifier),style=androidx.compose.ui.text.TextStyle(color=Color.White.copy(alpha=logoAlpha)))
+            Text("PD",color=Color.White.copy(alpha=logoAlpha),fontSize=62.sp,fontWeight=FontWeight.Black,modifier=Modifier.offset(y=logoOffset))
             if(showWord) Text("ProjectDoc",color=Color.White,fontSize=24.sp,fontWeight=FontWeight.Medium)
         }
     }
