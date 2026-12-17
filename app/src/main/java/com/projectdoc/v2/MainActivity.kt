@@ -514,7 +514,7 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
     var metrics by remember { mutableStateOf(JSONObject()) }; var people by remember { mutableStateOf(emptyList<DocProfile>()) }; var files by remember { mutableStateOf(emptyList<AdminFile>()) }; var activeAssignments by remember { mutableStateOf(emptyList<AdminAssignment>()) }; var assignmentSearch by remember { mutableStateOf("") }; var fileSearch by remember { mutableStateOf("") }
     val context=LocalContext.current
     var fullName by remember { mutableStateOf("") }; var username by remember { mutableStateOf("") }; var password by remember { mutableStateOf("") }; var role by remember { mutableStateOf("coverage") }; var editingId by remember { mutableStateOf("") }; var editUsername by remember { mutableStateOf("") }; var editPassword by remember { mutableStateOf("") }
-    var search by remember { mutableStateOf("") }; var project by remember { mutableStateOf("") }; var lot by remember { mutableStateOf("") }; var region by remember { mutableStateOf("") }; var division by remember { mutableStateOf("") }; var schoolSearch by remember { mutableStateOf("") }
+    var overviewSearch by remember { mutableStateOf("") }; var overviewExpanded by remember { mutableStateOf(false) }; var overviewPage by remember { mutableIntStateOf(0) }; var search by remember { mutableStateOf("") }; var project by remember { mutableStateOf("") }; var lot by remember { mutableStateOf("") }; var region by remember { mutableStateOf("") }; var division by remember { mutableStateOf("") }; var schoolSearch by remember { mutableStateOf("") }
     var schools by remember { mutableStateOf(emptyList<SchoolOption>()) }; var canLoadMoreSchools by remember { mutableStateOf(false) }; var pickedSchools by remember { mutableStateOf(setOf<Long>()) }; var pickedPeople by remember { mutableStateOf(setOf<String>()) }
     var projectOptions by remember { mutableStateOf(emptyList<String>()) }
     var lotOptions by remember { mutableStateOf(emptyList<String>()) }
@@ -552,8 +552,31 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
                 item{Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){Metric("Active Personnel",metrics.optInt("personnel").toString(),Modifier.weight(1f));Metric("Active Lots",metrics.optInt("lots").toString(),Modifier.weight(1f))}}
                 item{Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){Metric("Assigned Schools",metrics.optInt("schools").toString(),Modifier.weight(1f));Metric("Drive Files",metrics.optInt("uploaded").toString(),Modifier.weight(1f))}}
                 item{Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){Metric("Pending Review",metrics.optInt("pending_review").toString(),Modifier.weight(1f));Metric("Failed Uploads",metrics.optInt("failed").toString(),Modifier.weight(1f))}}
-                item{Heading("Personnel")}
-                items(people.filter{it.role!="admin"}){PersonRow(it)}
+                item{Heading("Active School Assignments")}
+                item{OutlinedTextField(overviewSearch,{overviewSearch=it;overviewPage=0},Modifier.fillMaxWidth(),label={Text("Search Project, Lot, SID or School Name")},singleLine=true)}
+                val overviewRows = activeAssignments.groupBy { "${it.project}|${it.lot}|${it.schoolId}|${it.schoolName}" }.values.toList()
+                    .filter { group -> overviewSearch.isBlank() || group.first().let { a -> listOf(a.project,a.lot,a.schoolId,a.schoolName).any { it.contains(overviewSearch,true) } } }
+                val overviewPageCount = maxOf(1,(overviewRows.size+19)/20)
+                val visibleOverviewRows = if(overviewExpanded) overviewRows.drop(overviewPage*20).take(20) else overviewRows.take(5)
+                items(visibleOverviewRows) { group ->
+                    val school=group.first()
+                    val required=mutableSetOf<String>()
+                    if(group.any{it.type.equals("coverage",true)}) required.addAll(listOf("Package/Item","Receiving Personnel","Delivery Signage"))
+                    if(group.any{it.type.equals("scanner",true)}) required.addAll(listOf("Delivery Receipt (DR)","Inspection and Acceptance Report (IAR)","Inventory Transfer Report (ITR)","Certificate of Complete Delivery (CCD)","Others"))
+                    val uploaded=files.filter{it.project==school.project&&it.lot==school.lot&&it.schoolId==school.schoolId}.map{it.category}
+                    val complete=required.isNotEmpty()&&required.all{task->uploaded.any{category->category.equals(task,true)||(task=="Others"&&category.startsWith("Others",true))}}
+                    Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(13.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                        Text("${school.schoolId} - ${school.schoolName}",fontWeight=FontWeight.Bold,color=Ink,fontSize=12.sp)
+                        Text("${school.project} - ${school.lot} • ${school.region} • ${school.division}",fontSize=10.sp,color=Muted)
+                        Text(if(complete)"Completed" else "In Progress",color=if(complete)Green else Red,fontWeight=FontWeight.Bold,fontSize=11.sp)
+                    }
+                }
+                if(overviewRows.isEmpty()) item{Text("No active school assignments found.",color=Muted,fontSize=12.sp)}
+                if(!overviewExpanded&&overviewRows.size>5) item{TextButton(onClick={overviewExpanded=true;overviewPage=0}){Text("Show All Active Assignments (${overviewRows.size})")}}
+                if(overviewExpanded&&overviewRows.size>5) item{Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+                    Text("Page ${overviewPage+1} of $overviewPageCount",color=Muted,fontSize=10.sp)
+                    Row{TextButton(onClick={overviewPage=(overviewPage-1).coerceAtLeast(0)},enabled=overviewPage>0){Text("Previous")};TextButton(onClick={overviewPage=(overviewPage+1).coerceAtMost(overviewPageCount-1)},enabled=overviewPage<overviewPageCount-1){Text("Next")}}
+                };TextButton(onClick={overviewExpanded=false}){Text("Show Less")}}
                 if(notice.isNotBlank())item{Text(notice,color=Red,fontSize=12.sp)}
             }
             "Accounts" -> LazyColumn(Modifier.weight(1f).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
