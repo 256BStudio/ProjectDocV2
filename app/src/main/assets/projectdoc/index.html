@@ -648,6 +648,14 @@
 
     function renderContent() {
       const el = document.getElementById('app-content');
+      const active = document.activeElement;
+      const keepFocus = !!(active && el.contains(active) &&
+        (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT'));
+      const controls = keepFocus ? Array.from(el.querySelectorAll('input,textarea,select')) : [];
+      const focusIndex = keepFocus ? controls.indexOf(active) : -1;
+      const selectionStart = keepFocus && typeof active.selectionStart === 'number' ? active.selectionStart : null;
+      const selectionEnd = keepFocus && typeof active.selectionEnd === 'number' ? active.selectionEnd : null;
+
       if (state.role === 'admin') {
         if (state.tab === 'overview') el.innerHTML = adminOverviewHTML();
         if (state.tab === 'assign') el.innerHTML = adminAssignHTML();
@@ -657,6 +665,18 @@
         if (state.tab === 'overview') el.innerHTML = fieldOverviewHTML();
         if (state.tab === 'schools') el.innerHTML = fieldSchoolsHTML();
         if (state.tab === 'work') el.innerHTML = fieldWorkHTML();
+      }
+
+      // Templates replace the input DOM node on each keystroke. Restore focus
+      // and the cursor in the replacement node so Android WebView keeps its IME open.
+      if (keepFocus && focusIndex >= 0) {
+        const replacement = el.querySelectorAll('input,textarea,select')[focusIndex];
+        if (replacement) {
+          replacement.focus({ preventScroll: true });
+          if (selectionStart !== null && typeof replacement.setSelectionRange === 'function') {
+            try { replacement.setSelectionRange(selectionStart, selectionEnd); } catch (_) {}
+          }
+        }
       }
     }
 
