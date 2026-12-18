@@ -1000,28 +1000,35 @@ class MainActivity : ComponentActivity() {
                     .getOrElse { error -> webMessage("Overview metrics refresh failed: ${error.message ?: "server error"}"); webMetrics }
                 webMetrics.put("uploaded", maxOf(webMetrics.optInt("uploaded"), webAdminFiles.size))
             } else {
-                val remoteRows = SupabaseApi.submissions(webToken, profile.id)
-                webRemoteSubmissions = remoteRows
-                Log.i("ProjectDocEvidence", "Supabase returned ${remoteRows.size} submissions for ${profile.username}; active Drive-backed rows=${remoteRows.count { it.deletedAt.isBlank() && it.driveFileId.isNotBlank() }}")
-                val remoteIds = remoteRows.map { it.id }.toSet()
-                val remoteDone = JSONArray()
-                synchronized(ProjectDocQueueLock.lock) {
-                    val oldCompleted = JSONArray(prefs.getString("completed_files", "[]"))
-                    for (i in 0 until oldCompleted.length()) {
-                        val old = oldCompleted.optJSONObject(i) ?: continue
-                        val submissionId = old.optString("submission_id")
-                        if (submissionId.isBlank() || submissionId !in remoteIds) remoteDone.put(old)
+                runCatching { SupabaseApi.submissions(webToken, profile.id) }
+                    .onSuccess { remoteRows ->
+                        webRemoteSubmissions = remoteRows
+                        val activeRows = remoteRows.filter { it.deletedAt.isBlank() && it.driveFileId.isNotBlank() }
+                        Log.i("ProjectDocEvidence", "Supabase returned ${remoteRows.size} submissions for ${profile.username}; active Drive-backed rows=${activeRows.size}; school IDs=${activeRows.map { it.schoolCatalogId }.distinct()}")
+                        val remoteIds = remoteRows.map { it.id }.toSet()
+                        val remoteDone = JSONArray()
+                        synchronized(ProjectDocQueueLock.lock) {
+                            val oldCompleted = JSONArray(prefs.getString("completed_files", "[]"))
+                            for (i in 0 until oldCompleted.length()) {
+                                val old = oldCompleted.optJSONObject(i) ?: continue
+                                val submissionId = old.optString("submission_id")
+                                if (submissionId.isBlank() || submissionId !in remoteIds) remoteDone.put(old)
+                            }
+                            activeRows.forEach { row ->
+                                remoteDone.put(JSONObject().put("submission_id", row.id).put("assignment_id", row.assignmentId)
+                                    .put("school_catalog_id", row.schoolCatalogId).put("task", row.task)
+                                    .put("file_name", row.fileName).put("mime_type", row.mimeType)
+                                    .put("local_uri", row.localUri).put("drive_file_id", row.driveFileId)
+                                    .put("drive_web_url", row.driveUrl).put("drive_folder_id", row.folderId)
+                                    .put("drive_folder_path", row.folderPath))
+                            }
+                            prefs.edit().putString("completed_files", remoteDone.toString()).commit()
+                        }
                     }
-                    remoteRows.filter { it.deletedAt.isBlank() && it.driveFileId.isNotBlank() }.forEach { row ->
-                        remoteDone.put(JSONObject().put("submission_id", row.id).put("assignment_id", row.assignmentId)
-                            .put("school_catalog_id", row.schoolCatalogId).put("task", row.task)
-                            .put("file_name", row.fileName).put("mime_type", row.mimeType)
-                            .put("local_uri", row.localUri).put("drive_file_id", row.driveFileId)
-                            .put("drive_web_url", row.driveUrl).put("drive_folder_id", row.folderId)
-                            .put("drive_folder_path", row.folderPath))
+                    .onFailure { error ->
+                        Log.e("ProjectDocEvidence", "Personnel submissions refresh failed for ${profile.username}", error)
+                        webMessage("Evidence refresh failed: ${error.message ?: "server error"}. Showing the last saved records.")
                     }
-                    prefs.edit().putString("completed_files", remoteDone.toString()).commit()
-                }
             }
             pushWebSnapshot(persist = true)
         } catch (error: Exception) {
@@ -1108,17 +1115,37 @@ class MainActivity : ComponentActivity() {
                 (task == "Others" && it.category.startsWith("Others", true))) }
         }
 
+        fun normalizedTask(value: String): String =
+            value.lowercase().filter { it.isLetterOrDigit() }
+
+        fun taskMatches(storedTask: String, requestedTask: String): Boolean {
+            if (requestedTask.equals("Others", true)) return storedTask.startsWith("Others", true)
+            val stored = normalizedTask(storedTask)
+            val requested = normalizedTask(requestedTask)
+            if (stored == requested) return true
+            val aliases = when (requested) {
+                "deliveryreceiptdr" -> setOf("dr", "deliveryreceipt")
+                "inspectionandacceptancereportiar" -> setOf("iar", "inspectionandacceptancereport")
+                "inventorytransferreportitr" -> setOf("itr", "inventorytransferreport")
+                "certificateofcompletedeliveryccd" -> setOf("ccd", "certificateofcompletedelivery")
+                "packageitem" -> setOf("package")
+                else -> emptySet()
+            }
+            return stored in aliases
+        }
+
         fun taskObject(catalogId: Long, schoolId: String, project: String, lot: String,
                        task: String, label: String = ""): JSONObject {
             val local = localFilesFor(catalogId, schoolId, project, lot, task)
             val remoteAdmin = if (isAdmin) fileRowsForAdmin(schoolId, project, lot, task) else emptyList()
             val coverageTasks = setOf("Package/Item", "Receiving Personnel", "Delivery Signage")
             val expectedType = if (task in coverageTasks) "coverage" else "scanner"
+            val isFieldAccount = (currentProfile?.role ?: "").equals("field", ignoreCase = true)
             val remotePersonnel = if (!isAdmin) webRemoteSubmissions.filter { row ->
-                row.schoolCatalogId == catalogId && row.assignmentType.equals(expectedType, true) &&
+                row.schoolCatalogId == catalogId &&
+                    (row.assignmentType.isBlank() || row.assignmentType.trim().equals(expectedType, true) || isFieldAccount) &&
                     row.deletedAt.isBlank() && row.driveFileId.isNotBlank() &&
-                    (if (task.equals("Others", true)) row.task.startsWith("Others", true)
-                     else row.task.trim().equals(task.trim(), true))
+                    taskMatches(row.task, task)
             } else emptyList()
             val names = mutableListOf<String>()
             local.forEach { it.optString("file_name").takeIf(String::isNotBlank)?.let(names::add) }
