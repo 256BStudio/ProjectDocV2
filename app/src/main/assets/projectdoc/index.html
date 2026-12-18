@@ -599,11 +599,38 @@
       try {
         renderContent();
       } catch (error) {
-        console.error('Project DOC workspace render failed:', error);
+        const detail = error && (error.stack || error.message) ? String(error.stack || error.message) : String(error);
+        console.error('Project DOC workspace render failed:', { tab: state.tab, role: state.role, error: detail,
+          schools: Array.isArray(state.schools) ? state.schools.length : 'invalid',
+          accounts: Array.isArray(state.accounts) ? state.accounts.length : 'invalid',
+          files: Array.isArray(state.files) ? state.files.length : 'invalid' });
         const content = document.getElementById('app-content');
-        if (content) content.innerHTML = '<div class="curved-box"><div class="box-title">Workspace Could Not Load</div><div class="item-sub">Some records could not be displayed. Your account is still signed in. Use the navigation tabs or refresh the workspace.</div><button class="btn btn-primary" onclick="NativeProjectDocRefresh()">Refresh Workspace</button></div>';
+        if (content) {
+          const safe = value => String(value == null ? '' : value).replace(/[&<>"']/g, ch =>
+            ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[ch]));
+          const detailText = safe(detail).slice(0, 1800);
+          const counts = safe('Tab: ' + state.tab + ' • Role: ' + state.role +
+            ' • Schools: ' + (Array.isArray(state.schools) ? state.schools.length : 'invalid') +
+            ' • Accounts: ' + (Array.isArray(state.accounts) ? state.accounts.length : 'invalid') +
+            ' • Files: ' + (Array.isArray(state.files) ? state.files.length : 'invalid'));
+          content.innerHTML = '<div class="curved-box"><div class="box-title">Workspace Could Not Load</div>' +
+            '<div class="item-sub">The workspace hit a rendering error. Your account is still signed in. Copy the diagnostic details and send them to support so the exact failure can be fixed.</div>' +
+            '<div class="path-box" style="white-space:pre-wrap;max-height:180px;overflow:auto;">' + counts + '\n' + detailText + '</div>' +
+            '<button class="btn btn-primary" onclick="copyWorkspaceDiagnostics()">Copy Diagnostics</button>' +
+            '<button class="btn btn-tonal" style="width:100%;margin-top:8px;" onclick="NativeProjectDocRefresh()">Refresh Workspace</button></div>';
+        }
       }
     }
+    window.copyWorkspaceDiagnostics = function() {
+      const content = document.getElementById('app-content');
+      const details = content ? content.querySelector('.path-box')?.innerText || '' : '';
+      const report = 'Project DOC workspace diagnostics\\n' + details;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(report).then(() => showToast('Diagnostics copied.')).catch(() => showToast('Unable to copy diagnostics.'));
+      } else {
+        showToast('Please select and copy the diagnostic text manually.');
+      }
+    };
     window.NativeProjectDocRefresh = function() { if (window.ProjectDocNative && window.ProjectDocNative.refresh) window.ProjectDocNative.refresh(); };
 
     function dataSyncLineHTML() {
