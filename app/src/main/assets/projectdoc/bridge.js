@@ -133,6 +133,13 @@
     Native.refresh();
     showToast("Refreshing connection status…");
   };
+  window.filterSearchRows = function(input, targetId, stateKey) {
+    if (stateKey) state[stateKey] = input.value;
+    const q = String(input.value || '').trim().toLowerCase();
+    const target = document.getElementById(targetId);
+    if (!target) return;
+    Array.from(target.children).forEach(row => { row.style.display = !q || row.textContent.toLowerCase().includes(q) ? '' : 'none'; });
+  };
   window.switchTab = function (tab) {
     const allowed = state.role === "admin" ? ["overview","assign","accounts","files"] : ["overview","schools","work"];
     if (!allowed.includes(tab)) return;
@@ -214,8 +221,8 @@
             </div>
           </div>
           <input class="input" style="margin-bottom:8px;" placeholder="Search by SID or School Name…" value="${esc(state.assignSchoolSearch)}"
-            oninput="state.assignSchoolSearch=this.value;NativeProjectDocSearchSchools();" />
-          <div class="list-stack" style="max-height:190px;overflow-y:auto;">
+            oninput="filterSearchRows(this, 'assign-school-results', 'assignSchoolSearch')" />
+          <div id="assign-school-results" class="list-stack" style="max-height:190px;overflow-y:auto;">
             ${candidates.map(s=>`
               <label class="check-row">
                 <input type="checkbox" ${state.assignSchoolIds.includes(String(s.catalogId))?"checked":""} onchange="toggleAssignSchool('${esc(s.catalogId)}')" />
@@ -232,8 +239,8 @@
           </div>
         </div>
         <input class="input" style="margin-bottom:8px;" placeholder="Search by Username…" value="${esc(state.assignAccountSearch)}"
-          oninput="state.assignAccountSearch=this.value;renderContent();" />
-        <div class="list-stack">
+          oninput="filterSearchRows(this, 'assign-account-results', 'assignAccountSearch')" />
+        <div id="assign-account-results" class="list-stack">
           ${accounts.map(a=>`
             <label class="check-row">
               <input type="checkbox" ${state.assignUsernames.includes(a.username)?"checked":""} ${!a.active?"disabled":""} onchange="toggleAssignUser('${esc(a.username)}')" />
@@ -322,8 +329,8 @@
       <div class="curved-box">
         <div class="box-title" style="margin-bottom:8px;">Active Personnel</div>
         <input class="input" style="margin-bottom:8px;" placeholder="Search by Username…" value="${esc(state.accountSearch)}"
-          oninput="state.accountSearch=this.value;renderContent();" />
-        <div class="list-stack">
+          oninput="filterSearchRows(this, 'account-search-results', 'accountSearch')" />
+        <div id="account-search-results" class="list-stack">
           ${list.map(a=>`
             <div class="list-item" style="cursor:pointer;" onclick="openAccountModal('${esc(a.username)}')">
               <div class="list-item-row"><div class="item-title">${esc(a.name)}</div><span class="badge badge-blue">${esc(a.access || accessName(a.role))}</span></div>
@@ -386,8 +393,8 @@
         <div class="box-title" style="margin-bottom:4px;">School Files</div>
         <div class="path-box">ProjectDocV2 &gt; PROJECT &gt; LOT &gt; REGION &gt; DIVISION &gt; SCHOOL</div>
         <input class="input" style="margin:10px 0;" placeholder="Search Project, Lot, School ID, Name…" value="${esc(state.fileSearch)}"
-          oninput="state.fileSearch=this.value;renderContent();" />
-        <div class="list-stack">
+          oninput="filterSearchRows(this, 'admin-file-search-results', 'fileSearch')" />
+        <div id="admin-file-search-results" class="list-stack">
           ${schools.slice(0,40).map(s=>{
             const assigned = state.schools.find(x=>String(x.id)===String(s.id) && x.project===s.project && x.lot===s.lot);
             const complete = assigned ? isComplete(assigned,"field") : false;
