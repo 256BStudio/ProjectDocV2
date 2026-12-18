@@ -86,7 +86,6 @@ class PhotoCaptureActivity : ComponentActivity() {
         orientationListener?.disable()
         super.onDestroy()
     }
-    }
 
     fun bindCamera(view: PreviewView, onError: (String) -> Unit) {
         val providerFuture = ProcessCameraProvider.getInstance(this)
