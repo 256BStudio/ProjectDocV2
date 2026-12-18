@@ -88,10 +88,12 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                     var folderId = item.optString("drive_folder_id")
                     var folderPath = item.optString("drive_folder_path")
                     if (driveFileId.isBlank()) {
+                        // All file types are stored directly inside the school folder.
+                        // Do not create PHOTO COVERAGE / SCANNED DOCUMENTS task subfolders.
                         val segments = listOf(
                             item.optString("project"), item.optString("lot"), item.optString("region"),
-                            item.optString("division"), "${item.optString("project")}_${item.optString("school_id")}_${item.optString("school_name")}",
-                            if (item.optString("mime_type").startsWith("image/")) "PHOTO COVERAGE" else "SCANNED DOCUMENTS"
+                            item.optString("division"),
+                            "${item.optString("project")}_${item.optString("school_id")}_${item.optString("school_name")}"
                         ).map { it.ifBlank { "Uncategorized" } }
                         var parent = BuildConfig.DRIVE_ROOT_FOLDER_ID
                         val path = mutableListOf("ProjectDocV2")
