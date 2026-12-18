@@ -630,7 +630,12 @@ class MainActivity : ComponentActivity() {
         }
         for(i in 0 until pendingOld.length()) {
             val row=pendingOld.getJSONObject(i)
-            if(row.optLong("school_catalog_id")==s.schoolCatalogId && row.optString("task")==task) { deleteLocal(row.optString("local_uri")); queueRemote(row); removed=true }
+            if(row.optLong("school_catalog_id")==s.schoolCatalogId &&
+                row.optString("project").equals(s.project, true) &&
+                row.optString("lot").equals(s.lot, true) &&
+                row.optString("task").equals(task, true)) {
+                deleteLocal(row.optString("local_uri")); queueRemote(row); removed=true
+            }
             else pendingKept.put(row)
         }
         for(i in 0 until completedOld.length()) {
@@ -669,7 +674,9 @@ class MainActivity : ComponentActivity() {
         }
         fun matches(row:JSONObject):Boolean =
             row.optLong("school_catalog_id")==s.schoolCatalogId &&
-            row.optString("task")==task &&
+            row.optString("project").equals(s.project, true) &&
+            row.optString("lot").equals(s.lot, true) &&
+            row.optString("task").equals(task, true) &&
             row.optString("file_name")==fileName
         for(i in 0 until pendingOld.length()) {
             val row=pendingOld.optJSONObject(i) ?: continue
