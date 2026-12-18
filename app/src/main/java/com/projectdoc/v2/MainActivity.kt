@@ -1092,7 +1092,11 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        @JavascriptInterface fun connectDrive() { runOnUiThread { connectDrive() } }
+        @JavascriptInterface fun connectDrive() {
+            this@MainActivity.runOnUiThread {
+                this@MainActivity.connectDrive()
+            }
+        }
 
         @JavascriptInterface fun syncNow() {
             if (!networkAvailable()) { webMessage("Offline: files remain safely stored on this phone."); return }
