@@ -684,6 +684,9 @@
       const uniqueLots = new Set(state.schools.map(s => s.project + '-' + s.lot)).size;
       const personnelOnly = state.accounts.filter(a => a.role !== 'admin');
       const activePers = personnelOnly.filter(a => a.active).length;
+      // The server metric is the authoritative count of synced submissions. Use it
+      // as a fallback if any school/task card is still being hydrated locally.
+      const uploadedEvidence = Math.max(countAllFiles(), Number(state.metrics && state.metrics.uploaded || 0));
       const filtered = state.schools.filter(s => `${s.project} ${s.lot} ${s.id} ${s.name}`.toLowerCase().includes(state.adminSearch.toLowerCase()));
       const perPage = 20;
       const totalPages = Math.max(1, Math.ceil(filtered.length / perPage));
@@ -698,7 +701,7 @@
             <div class="kpi-card"><div class="kpi-val">${activePers}</div><div class="kpi-lbl">Active Personnel<br/>Coverage, Scanner, Field</div></div>
             <div class="kpi-card"><div class="kpi-val">${uniqueLots}</div><div class="kpi-lbl">Total Active Lot<br/>No duplicate count</div></div>
             <div class="kpi-card"><div class="kpi-val">${state.schools.length}</div><div class="kpi-lbl">Total Assigned Schools<br/>No duplicate schools</div></div>
-            <div class="kpi-card"><div class="kpi-val">${countAllFiles()}</div><div class="kpi-lbl">Uploaded / Synced Files<br/>Google Drive V2</div></div>
+            <div class="kpi-card"><div class="kpi-val">${uploadedEvidence}</div><div class="kpi-lbl">Uploaded / Synced Files<br/>Google Drive V2</div></div>
           </div>
         </div>
         <div class="curved-box">
