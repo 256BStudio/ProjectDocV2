@@ -238,49 +238,20 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        lifecycleScope.launch {
-            try {
-                // AuthorizationClient returns a Drive access token, not account details.
-                // Request the OIDC user-info scopes above and resolve the selected account
-                // separately so the existing Connected account indicator remains accurate.
-                val email = withContext(Dispatchers.IO) {
-                    val request = okhttp3.Request.Builder()
-                        .url("https://www.googleapis.com/oauth2/v3/userinfo")
-                        .header("Authorization", "Bearer $accessToken")
-                        .get()
-                        .build()
-                    okhttp3.OkHttpClient().newCall(request).execute().use { response ->
-                        val raw = response.body?.string().orEmpty()
-                        if (!response.isSuccessful) {
-                            throw IllegalStateException("Google account verification failed (${response.code}): $raw")
-                        }
-                        JSONObject(raw).optString("email")
-                    }
-                }
-                if (email.isBlank()) {
-                    throw IllegalStateException("Google did not return the authorized account email.")
-                }
-
-                driveAccount = email
-                prefs.edit()
-                    .putString("drive_account", email)
-                    .putBoolean("drive_authorization_required", false)
-                    .apply()
-                scheduleDriveSync()
-                android.widget.Toast.makeText(
-                    this@MainActivity,
-                    "Google Drive connected: $email",
-                    android.widget.Toast.LENGTH_LONG
-                ).show()
-            } catch (error: Exception) {
-                Log.e("ProjectDocDrive", "Drive token was granted but account verification or sync setup failed", error)
-                android.widget.Toast.makeText(
-                    this@MainActivity,
-                    "Google Drive authorization could not be completed: ${error.localizedMessage ?: "Unknown error"}",
-                    android.widget.Toast.LENGTH_LONG
-                ).show()
-            }
-        }
+        // This app needs Drive access only. Do not require OpenID/profile scopes or
+        // a separate user-info request just to mark Drive as connected.
+        driveAccount = "Google Drive"
+        prefs.edit()
+            .putString("drive_account", driveAccount)
+            .putBoolean("drive_authorization_required", false)
+            .apply()
+        scheduleDriveSync()
+        Log.i("ProjectDocDrive", "Google Drive authorization succeeded; an access token was returned.")
+        android.widget.Toast.makeText(
+            this,
+            "Google Drive connected. Pending files will now sync.",
+            android.widget.Toast.LENGTH_LONG
+        ).show()
     }
 
     private fun connectDrive() {
@@ -288,11 +259,11 @@ class MainActivity : ComponentActivity() {
             // Google recommends separating app authentication from API authorization.
             // Project DOC keeps its Supabase username/password login and asks Google
             // only for the Drive permissions needed for file synchronization.
+            // Keep this identical to DriveSyncWorker: one API scope only.
+            // The full Drive scope is required because Project DOC writes into an
+            // existing configured root folder and manages nested school folders.
             val requestedScopes = listOf(
-                Scope("https://www.googleapis.com/auth/drive"),
-                Scope("https://www.googleapis.com/auth/userinfo.email"),
-                Scope("https://www.googleapis.com/auth/userinfo.profile"),
-                Scope("openid")
+                Scope("https://www.googleapis.com/auth/drive")
             )
             val request = AuthorizationRequest.builder()
                 .setRequestedScopes(requestedScopes)
@@ -321,16 +292,29 @@ class MainActivity : ComponentActivity() {
                 }
                 .addOnFailureListener { error ->
                     val apiError = error as? ApiException
+                    val playServicesStatus = com.google.android.gms.common.GoogleApiAvailability
+                        .getInstance().isGooglePlayServicesAvailable(this)
+                    val playServicesVersion = runCatching {
+                        packageManager.getPackageInfo("com.google.android.gms", 0).versionName
+                    }.getOrNull()
                     Log.e(
                         "ProjectDocDrive",
-                        "AuthorizationClient.authorize failed; statusCode=${apiError?.statusCode}",
+                        "AuthorizationClient.authorize failed; errorClass=${error.javaClass.name}, " +
+                            "statusCode=${apiError?.statusCode}, statusMessage=${apiError?.status?.statusMessage}, " +
+                            "playServicesStatus=$playServicesStatus, playServicesVersion=$playServicesVersion, " +
+                            "packageName=$packageName, requestedScopes=https://www.googleapis.com/auth/drive",
                         error
                     )
+                    val failureText = when (apiError?.statusCode) {
+                        8 -> "Google Play services returned an internal authorization error (8)."
+                        10 -> "Google rejected this app's OAuth configuration (10). Check the installed APK signing SHA-1 and Android OAuth client."
+                        else -> "Google Drive authorization failed" +
+                            (apiError?.let { " (${it.statusCode}: ${it.status.statusMessage})" }
+                                ?: ": ${error.localizedMessage}")
+                    }
                     android.widget.Toast.makeText(
                         this,
-                        "Google Drive authorization failed" +
-                            (apiError?.let { " (${it.statusCode}: ${it.status.statusMessage})" }
-                                ?: ": ${error.localizedMessage}"),
+                        failureText,
                         android.widget.Toast.LENGTH_LONG
                     ).show()
                 }
@@ -366,6 +350,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        driveAccount = prefs.getString("drive_account", "").orEmpty()
         WorkManager.getInstance(this).getWorkInfosForUniqueWorkLiveData("projectdoc-drive-sync").observe(this) { workInfos ->
             resumeCounter++
             val finished = workInfos.any {
