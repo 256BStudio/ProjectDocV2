@@ -449,6 +449,23 @@
       </div>`;
   };
 
+  function inAppPreviewUrl(raw) {
+    const url = String(raw || "");
+    if (!url) return "";
+    const fileId = url.match(/drive\\.google\\.com\\/file\\/d\\/([^/?#]+)/i)?.[1] ||
+      url.match(/[?&]id=([^&#]+)/i)?.[1];
+    return fileId ? "https://drive.google.com/file/d/" + encodeURIComponent(fileId) + "/preview" : url;
+  }
+  window.showInAppFilePreview = function(encodedUrl, fileName) {
+    const url = inAppPreviewUrl(decodeURIComponent(encodedUrl || ""));
+    if (!url) { showToast("Preview is not available for this file."); return; }
+    openModal(`
+      <div class="box-header" style="margin-bottom:8px;">
+        <div class="item-title" style="min-width:0;overflow-wrap:anywhere;">${esc(fileName || "File Preview")}</div>
+        <button class="btn btn-tonal btn-sm" onclick="closeModal()">Close</button>
+      </div>
+      <iframe title="Project DOC File Preview" src="${esc(url)}" style="display:block;width:100%;height:68vh;min-height:360px;border:1px solid var(--border-hairline);border-radius:10px;background:#fff;" allow="autoplay"></iframe>`);
+  };
   window.openSchoolFilesModal = function (sid,project,lot) {
     const files = state.files.filter(f=>String(f.schoolId)===String(sid) &&
       (!project || f.project===project) && (!lot || f.lot===lot));
@@ -463,16 +480,17 @@
       <div class="list-stack" style="margin-bottom:12px;">
         ${files.length ? files.map(f=>`
           <div class="list-item">
-            <div class="list-item-row"><div class="item-title">${esc(f.fileName)}</div><span class="badge badge-blue">${f.mimeType==="application/pdf"?"PDF":"JPG"}</span></div>
+            <div class="list-item-row"><div class="item-title">${esc(f.fileName)}</div><span class="badge badge-blue">${f.mimeType==="application/pdf"?"PDF":"Image"}</span></div>
             <div class="item-sub">${esc(f.category)} • ${esc(f.uploader)}</div>
-            <div class="filter-row" style="margin-top:5px;">
-              <button class="btn btn-tonal btn-sm" onclick="NativeProjectDocOpenFile('${encodeURIComponent(f.driveUrl||"")}')">View</button>
+            ${f.driveUrl ? `<iframe title="Preview ${esc(f.fileName)}" loading="lazy" src="${esc(inAppPreviewUrl(f.driveUrl))}" style="display:block;width:100%;height:116px;margin-top:8px;border:1px solid var(--border-hairline);border-radius:8px;background:#fff;pointer-events:none;"></iframe>` : '<div class="item-sub" style="margin-top:8px;">Preview unavailable — no Drive link was returned.</div>'}
+            <div class="filter-row" style="margin-top:7px;">
+              <button class="btn btn-primary btn-sm" ${!f.driveUrl?'disabled':''} onclick="showInAppFilePreview('${encodeURIComponent(f.driveUrl||"")}','${esc(f.fileName)}')">View In App</button>
               <button class="btn btn-tonal btn-sm" onclick="NativeProjectDocReview('${esc(f.id)}','Approved')">Approve</button>
               <button class="btn btn-danger btn-sm" onclick="NativeProjectDocReview('${esc(f.id)}','Needs Revision')">Needs Revision</button>
             </div>
           </div>`).join("") : '<div class="item-sub">No Drive files uploaded yet.</div>'}
       </div>
-      <button class="btn btn-primary" onclick="closeModal()">Close</button>`);
+      <button class="btn btn-tonal" onclick="closeModal()">Close</button>`);
   };
 
   window.connectProjectDocDrive = function () { Native.connectDrive(); };
