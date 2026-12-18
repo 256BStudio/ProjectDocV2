@@ -183,10 +183,12 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                     val submissionId = existingSubmission ?: insertSubmission(submission, supabaseToken)
                     if (existingSubmission != null) updateSubmission(existingSubmission, submission, supabaseToken)
                     var completedRecord = JSONObject(item.toString())
+                    var supersededByRecapture = false
                     val stillQueued = synchronized(ProjectDocQueueLock.lock) {
                         val latest = JSONArray(prefs.getString("pending_files", "[]"))
                         val next = JSONArray()
                         var found = false
+                        var sameVersion = false
                         for (j in 0 until latest.length()) {
                             val current = latest.getJSONObject(j)
                             val matches = current.optString("submission_key") == submissionKey ||
@@ -195,13 +197,21 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                                 current.put("submission_id", submissionId)
                                 current.put("drive_file_id", driveFileId).put("drive_web_url", driveUrl)
                                 current.put("drive_folder_id", folderId).put("drive_folder_path", folderPath)
-                                completedRecord = JSONObject(current.toString())
                                 found = true
+                                if (current.optString("local_uri") == localUri) {
+                                    sameVersion = true
+                                    completedRecord = JSONObject(current.toString())
+                                } else {
+                                    // A newer capture replaced the local file while this
+                                    // upload was in flight. Keep it pending so the next worker
+                                    // overwrites this same Drive ID with the newest bytes.
+                                    supersededByRecapture = true
+                                }
                             }
                             next.put(current)
                         }
                         prefs.edit().putString("pending_files", next.toString()).commit()
-                        if (found) saveCompleted(completedRecord, submissionId, driveFileId, driveUrl, folderId, folderPath)
+                        if (sameVersion) saveCompleted(completedRecord, submissionId, driveFileId, driveUrl, folderId, folderPath)
                         found
                     }
                     if(!stillQueued) {
@@ -209,6 +219,7 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                         markSubmissionDeleted(submissionId,supabaseToken)
                         continue
                     }
+                    if (supersededByRecapture) continue
                 } catch (_: Exception) {
                     failed = true
                     remaining.put(item)
