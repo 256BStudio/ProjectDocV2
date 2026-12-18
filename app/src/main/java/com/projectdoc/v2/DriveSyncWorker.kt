@@ -295,10 +295,10 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                 if (driveId.isNotBlank() && driveId != keepId) {
                     val submissionId = row.optString("submission_id")
                     val deleteKey = "$driveId|$submissionId"
-                    duplicateDeletes.putIfAbsent(
-                        deleteKey,
-                        JSONObject().put("drive_file_id", driveId).put("submission_id", submissionId)
-                    )
+                    if (!duplicateDeletes.containsKey(deleteKey)) {
+                        duplicateDeletes[deleteKey] =
+                            JSONObject().put("drive_file_id", driveId).put("submission_id", submissionId)
+                    }
                 }
             }
 
