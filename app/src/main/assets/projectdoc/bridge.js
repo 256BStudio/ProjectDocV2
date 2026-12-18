@@ -181,16 +181,23 @@
   };
   window.switchTab = function (tab) {
     const allowed = state.role === "admin" ? ["overview","assign","accounts","files"] : ["overview","schools","work"];
-    if (!allowed.includes(tab)) return;
+    if (!allowed.includes(tab) || state.tab === tab) return;
     state.tab = tab;
-    renderHeader(); renderContent(); renderBottomNav();
-    if (state.role === "admin" && tab === "assign" && !state.catalog.projects.length) Native.loadCatalog("project_name", "", "", "");
-    if (["overview","schools","work","files","accounts"].includes(tab)) Native.refresh();
+    // Use the guarded workspace renderer. Do not refresh Supabase on every tab
+    // tap: an asynchronous snapshot can replace the nav during the next touch.
+    render();
+    if (state.role === "admin" && tab === "assign" && !state.catalog.projects.length) {
+      Native.loadCatalog("project_name", "", "", "");
+    }
   };
+  // One delegated click handler owns bottom-tab navigation. The buttons have no
+  // inline onclick, avoiding duplicate dispatch and keeping replaced nav nodes safe.
   document.addEventListener("click", function(event) {
-    const button = event.target && event.target.closest ? event.target.closest("#bottom-nav [data-nav-tab]") : null;
-    if (!button) return;
-    event.preventDefault(); event.stopPropagation();
+    const target = event.target;
+    const button = target && target.closest ? target.closest("#bottom-nav [data-nav-tab]") : null;
+    if (!button || button.disabled) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
     window.switchTab(button.getAttribute("data-nav-tab"));
   }, true);
   window.syncNow = function () {
