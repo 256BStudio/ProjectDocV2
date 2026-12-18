@@ -134,15 +134,19 @@
     showToast("Refreshing connection status…");
   };
   window.switchTab = function (tab) {
+    const allowed = state.role === "admin" ? ["overview","assign","accounts","files"] : ["overview","schools","work"];
+    if (!allowed.includes(tab)) return;
     state.tab = tab;
-    render();
-    if (state.role === "admin" && tab === "assign" && !state.catalog.projects.length) {
-      Native.loadCatalog("project_name", "", "", "");
-    }
-    // Refresh the Supabase snapshot whenever the user opens a data-bearing panel.
-    // This keeps newly uploaded/reassigned school evidence from remaining stale in the UI.
+    renderHeader(); renderContent(); renderBottomNav();
+    if (state.role === "admin" && tab === "assign" && !state.catalog.projects.length) Native.loadCatalog("project_name", "", "", "");
     if (["overview","schools","work","files","accounts"].includes(tab)) Native.refresh();
   };
+  document.addEventListener("click", function(event) {
+    const button = event.target && event.target.closest ? event.target.closest("#bottom-nav [data-nav-tab]") : null;
+    if (!button) return;
+    event.preventDefault(); event.stopPropagation();
+    window.switchTab(button.getAttribute("data-nav-tab"));
+  }, true);
   window.syncNow = function () {
     if (syncRequested) return;
     if (!state.isOnline) {
