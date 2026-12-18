@@ -75,7 +75,6 @@ class ManualDocumentCaptureActivity : ComponentActivity() {
         orientationListener?.disable()
         super.onPause()
     }
-    }
 
     fun bind(view: PreviewView, onError: (String) -> Unit) {
         val future = ProcessCameraProvider.getInstance(this)
