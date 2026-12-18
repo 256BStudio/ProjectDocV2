@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: projectdocv2-android-build
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -61,13 +65,19 @@ jobs:
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
 
-      - name: Report Android OAuth SHA-1
+      - name: Verify APK signing certificate and report OAuth SHA-1
         run: |
-          keytool -list -v \
-            -keystore "$HOME/.android/debug.keystore" \
-            -alias androiddebugkey \
-            -storepass android \
-            -keypass android | tee app/build/outputs/apk/debug/SHA1.txt
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          KEY_SHA1="$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass android -keypass android | awk '/SHA1:/{print $2; exit}' | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          APK_SHA1="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK" | awk -F': ' '/Signer #1 certificate SHA-1 digest:/{print $2; exit}' | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          echo "Debug keystore SHA-1: $KEY_SHA1"
+          echo "Actual APK signer SHA-1: $APK_SHA1"
+          test -n "$APK_SHA1"
+          if [ "$KEY_SHA1" != "$APK_SHA1" ]; then
+            echo "::error::APK signer does not match the configured OAuth keystore."
+            exit 1
+          fi
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK" | tee app/build/outputs/apk/debug/SHA1.txt
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
