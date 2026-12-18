@@ -169,16 +169,20 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                         prefs.edit().putString("pending_files", checkpoint.toString()).commit()
                     }
 
+                    val now = java.time.Instant.now().toString()
                     val submission = JSONObject()
                         .put("assignment_id", item.getString("assignment_id"))
                         .put("uploaded_by", item.getString("uploaded_by"))
+                        .put("school_catalog_id", item.optLong("school_catalog_id"))
+                        .put("assignment_type", item.optString("assignment_type").ifBlank { item.optString("type") })
                         .put("category", taskName)
                         .put("file_name", item.getString("file_name"))
                         .put("mime_type", item.optString("mime_type"))
                         .put("drive_file_id", driveFileId).put("drive_web_url", driveUrl)
                         .put("drive_folder_id", folderId).put("drive_folder_path", folderPath)
                         .put("local_uri", localUri).put("file_size_bytes", bytes.size)
-                        .put("sync_status", "synced").put("updated_at", java.time.Instant.now().toString())
+                        .put("submitted_at", now)
+                        .put("sync_status", "synced").put("updated_at", now)
                     val existingSubmission = submissionExists(driveFileId, supabaseToken)
                     val submissionId = existingSubmission ?: insertSubmission(submission, supabaseToken)
                     if (existingSubmission != null) updateSubmission(existingSubmission, submission, supabaseToken)
@@ -455,7 +459,11 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
     }
 
     private fun updateSubmission(id: String, data: JSONObject, token: String) {
-        val body = JSONObject(data.toString()).put("updated_at", java.time.Instant.now().toString())
+        // Keep the original uploader attribution when another assigned account recaptures.
+        val body = JSONObject(data.toString()).apply {
+            remove("uploaded_by")
+            put("updated_at", java.time.Instant.now().toString())
+        }
         val request = Request.Builder()
             .url("${BuildConfig.SUPABASE_URL.trimEnd('/')}/rest/v1/submissions?id=eq.${URLEncoder.encode(id, "UTF-8")}")
             .header("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
