@@ -12,8 +12,8 @@ android {
         applicationId = "com.projectdoc.v2"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "2.2.0"
+        versionCode = 4
+        versionName = "2.3.0"
         buildConfigField("String", "SUPABASE_URL", "\"https://jhxbbyqitrxjtpimfbsy.supabase.co\"")
         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"sb_publishable_UEJk5iPMefrlBWLsoHsxcw_4VZ2qVih\"")
         buildConfigField("String", "DRIVE_ROOT_FOLDER_ID", "\"14yefG6OrYvm-PG794ZvdOVmtGdbIwqgx\"")
