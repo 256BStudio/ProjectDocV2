@@ -1296,7 +1296,7 @@ class MainActivity : ComponentActivity() {
                     .put("project", assignment?.project.orEmpty()).put("lot", assignment?.lot.orEmpty())
                     .put("schoolId", assignment?.schoolId.orEmpty()).put("schoolName", assignment?.schoolName.orEmpty())
                     .put("region", assignment?.region.orEmpty()).put("division", assignment?.division.orEmpty())
-                    .put("uploader", currentProfile?.displayName?.ifBlank { currentProfile.username }.orEmpty()))
+                    .put("uploader", currentProfile?.let { it.displayName.ifBlank { it.username } }.orEmpty()))
             }
             // Rebuild the evidence list from saved records while offline.
             for (i in 0 until completedRows.length()) {
