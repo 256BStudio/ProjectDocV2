@@ -167,6 +167,9 @@ class MainActivity : ComponentActivity() {
     private var webToken: String = ""
     private var webRefreshToken: String = ""
     private var webAssignments: List<SchoolAssignment> = emptyList()
+    // Keep live Supabase evidence separate from the offline upload cache so existing
+    // school/task submissions appear immediately on every assigned personnel device.
+    private var webRemoteSubmissions: List<RemoteSubmission> = emptyList()
     private var webPeople: List<DocProfile> = emptyList()
     private var webAdminFiles: List<AdminFile> = emptyList()
     private var webAdminAssignments: List<AdminAssignment> = emptyList()
@@ -991,6 +994,7 @@ class MainActivity : ComponentActivity() {
                 webMetrics = SupabaseApi.adminOverview(webToken)
             } else {
                 val remoteRows = SupabaseApi.submissions(webToken, profile.id)
+                webRemoteSubmissions = remoteRows
                 val remoteIds = remoteRows.map { it.id }.toSet()
                 val remoteDone = JSONArray()
                 synchronized(ProjectDocQueueLock.lock) {
@@ -1082,7 +1086,10 @@ class MainActivity : ComponentActivity() {
                 val sameSchool = if (isAdmin) row.optString("school_id") == schoolId &&
                     row.optString("project") == project && row.optString("lot") == lot
                 else row.optLong("school_catalog_id") == catalogId
-                if (sameSchool && row.optString("task") == task) result += row
+                val rowTask = row.optString("task").trim()
+                val matchesTask = if (task.equals("Others", true)) rowTask.startsWith("Others", true)
+                    else rowTask.equals(task.trim(), true)
+                if (sameSchool && matchesTask) result += row
             }
             return result
         }
@@ -1096,10 +1103,19 @@ class MainActivity : ComponentActivity() {
         fun taskObject(catalogId: Long, schoolId: String, project: String, lot: String,
                        task: String, label: String = ""): JSONObject {
             val local = localFilesFor(catalogId, schoolId, project, lot, task)
-            val remote = if (isAdmin) fileRowsForAdmin(schoolId, project, lot, task) else emptyList()
+            val remoteAdmin = if (isAdmin) fileRowsForAdmin(schoolId, project, lot, task) else emptyList()
+            val coverageTasks = setOf("Package/Item", "Receiving Personnel", "Delivery Signage")
+            val expectedType = if (task in coverageTasks) "coverage" else "scanner"
+            val remotePersonnel = if (!isAdmin) webRemoteSubmissions.filter { row ->
+                row.schoolCatalogId == catalogId && row.assignmentType.equals(expectedType, true) &&
+                    row.deletedAt.isBlank() && row.driveFileId.isNotBlank() &&
+                    (if (task.equals("Others", true)) row.task.startsWith("Others", true)
+                     else row.task.trim().equals(task.trim(), true))
+            } else emptyList()
             val names = mutableListOf<String>()
             local.forEach { it.optString("file_name").takeIf(String::isNotBlank)?.let(names::add) }
-            remote.forEach { it.fileName.takeIf(String::isNotBlank)?.let(names::add) }
+            remotePersonnel.forEach { it.fileName.takeIf(String::isNotBlank)?.let(names::add) }
+            remoteAdmin.forEach { it.fileName.takeIf(String::isNotBlank)?.let(names::add) }
             val result = JSONObject().put("status", if (names.isNotEmpty()) "Submitted" else "Incomplete")
                 .put("file", names.distinct().joinToString(", ")).put("size", "")
             if (label.isNotBlank()) result.put("label", label)
