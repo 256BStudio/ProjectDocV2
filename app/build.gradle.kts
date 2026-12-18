@@ -19,7 +19,19 @@ android {
         buildConfigField("String", "DRIVE_ROOT_FOLDER_ID", "\"14yefG6OrYvm-PG794ZvdOVmtGdbIwqgx\"")
     }
 
+    signingConfigs {
+        create("cloudDebug") {
+            storeFile = file(System.getProperty("user.home") + "/.android/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("cloudDebug")
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
