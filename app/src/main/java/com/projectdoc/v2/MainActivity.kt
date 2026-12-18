@@ -43,6 +43,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -1354,56 +1356,135 @@ private fun IntroScreen() {
 }
 
 @Composable
-private fun LoginScreen(u:String,onU:(String)->Unit,p:String,onP:(String)->Unit,msg:String,busy:Boolean,login:()->Unit) {
-    Surface(Modifier.fillMaxSize(),color=Canvas) {
-        Column(Modifier.fillMaxSize().padding(20.dp)) {
-            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                    Image(painterResource(R.drawable.pd_logo),contentDescription="PD logo",
-                        modifier=Modifier.size(48.dp).background(Color(0xFFF6F3EF),RoundedCornerShape(15.dp)).padding(4.dp))
-                    Column(verticalArrangement=Arrangement.spacedBy(1.dp)) {
-                        Text("ProjectDoc",color=Ink,fontSize=15.sp,fontWeight=FontWeight.ExtraBold)
-                        Text("Adaptive Icon • 108dp",color=Muted,fontSize=10.sp)
+private fun LoginScreen(
+    u: String,
+    onU: (String) -> Unit,
+    p: String,
+    onP: (String) -> Unit,
+    msg: String,
+    busy: Boolean,
+    login: () -> Unit
+) {
+    Surface(Modifier.fillMaxSize(), color = Canvas) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .widthIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Image(
+                        painterResource(R.drawable.pd_logo),
+                        contentDescription = "Project DOC Logo",
+                        modifier = Modifier.size(54.dp)
+                            .background(Color(0xFFF6F3EF), RoundedCornerShape(15.dp))
+                            .padding(5.dp)
+                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Project DOC", color = DeepNavy, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("Workspace Access", color = Navy, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
-                Spacer(Modifier.weight(1f))
-                Text("Coverage and Scanned Files Management System",color=Muted,fontSize=11.sp,
-                    fontWeight=FontWeight.Bold,textAlign=androidx.compose.ui.text.style.TextAlign.End,
-                    modifier=Modifier.widthIn(max=180.dp))
-            }
-            Spacer(Modifier.weight(1f))
-            Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(24.dp))
-                .border(1.dp,Color(0xFFD0D8E2),RoundedCornerShape(24.dp)).padding(horizontal=20.dp,vertical=24.dp)) {
-                Text("Sign In",color=Ink,fontSize=22.sp,fontWeight=FontWeight.Bold)
-                Text("Offline & Online ready • Google Drive API Sync V2",color=Muted,fontSize=12.sp,
-                    modifier=Modifier.padding(top=4.dp,bottom=18.dp))
-                Text("Username",color=Muted,fontSize=11.sp,fontWeight=FontWeight.Bold)
-                Spacer(Modifier.height(5.dp))
-                OutlinedTextField(u,onU,Modifier.fillMaxWidth(),singleLine=true,
-                    placeholder={Text("3–32 chars",fontSize=13.sp)},shape=RoundedCornerShape(12.dp),
-                    colors=OutlinedTextFieldDefaults.colors(focusedContainerColor=Color(0xFFEEF2F6),
-                        unfocusedContainerColor=Color(0xFFEEF2F6),focusedBorderColor=Navy,unfocusedBorderColor=Color(0xFFD0D8E2)))
-                Spacer(Modifier.height(12.dp))
-                Text("Password",color=Muted,fontSize=11.sp,fontWeight=FontWeight.Bold)
-                Spacer(Modifier.height(5.dp))
-                OutlinedTextField(p,onP,Modifier.fillMaxWidth(),singleLine=true,
-                    placeholder={Text("8+ characters",fontSize=13.sp)},shape=RoundedCornerShape(12.dp),
-                    visualTransformation=PasswordVisualTransformation(),
-                    keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),
-                    colors=OutlinedTextFieldDefaults.colors(focusedContainerColor=Color(0xFFEEF2F6),
-                        unfocusedContainerColor=Color(0xFFEEF2F6),focusedBorderColor=Navy,unfocusedBorderColor=Color(0xFFD0D8E2)))
-                if(msg.isNotBlank()) Text(msg,color=Muted,fontSize=11.sp,modifier=Modifier.padding(top=9.dp))
-                Spacer(Modifier.height(18.dp))
-                Button(login,Modifier.fillMaxWidth().height(44.dp),enabled=!busy,shape=RoundedCornerShape(12.dp)) {
-                    if(busy) CircularProgressIndicator(Modifier.size(18.dp),color=Color.White,strokeWidth=2.dp)
-                    else Text("Sign In",fontWeight=FontWeight.Bold,fontSize=13.sp)
+
+                Column(
+                    Modifier.fillMaxWidth()
+                        .background(Color.White, RoundedCornerShape(24.dp))
+                        .border(1.dp, Color(0xFFD0D8E2), RoundedCornerShape(24.dp))
+                        .padding(horizontal = 20.dp, vertical = 22.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Workspace Login", color = DeepNavy, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Sign In Using the Account Issued by Your Project DOC Administrator",
+                        color = Muted,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text("Username", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    OutlinedTextField(
+                        value = u,
+                        onValueChange = onU,
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        placeholder = { Text("Enter your username", fontSize = 13.sp) },
+                        shape = RoundedCornerShape(12.dp),
+                        enabled = !busy,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = Color(0xFFEEF2F6),
+                            unfocusedContainerColor = Color(0xFFEEF2F6),
+                            focusedBorderColor = Navy,
+                            unfocusedBorderColor = Color(0xFFD0D8E2)
+                        )
+                    )
+                    Text("Password", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    OutlinedTextField(
+                        value = p,
+                        onValueChange = onP,
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        placeholder = { Text("Enter your password", fontSize = 13.sp) },
+                        shape = RoundedCornerShape(12.dp),
+                        enabled = !busy,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = Color(0xFFEEF2F6),
+                            unfocusedContainerColor = Color(0xFFEEF2F6),
+                            focusedBorderColor = Navy,
+                            unfocusedBorderColor = Color(0xFFD0D8E2)
+                        )
+                    )
+                    if (msg.isNotBlank()) {
+                        Text(
+                            msg,
+                            color = if (msg.contains("failed", true) || msg.contains("enter", true)) Red else Muted,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp
+                        )
+                    }
+                    Spacer(Modifier.height(3.dp))
+                    Button(
+                        onClick = login,
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        enabled = !busy,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        if (busy) {
+                            CircularProgressIndicator(
+                                Modifier.size(18.dp),
+                                color = Color.White,
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(Modifier.width(9.dp))
+                            Text("Signing In", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        } else {
+                            Text("Login", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                    }
+                    Text(
+                        "Account Registration Is Controlled by the Administrator.",
+                        color = Muted,
+                        fontSize = 10.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                        lineHeight = 14.sp
+                    )
                 }
-                Text("Panel opens automatically based on your assigned account role.",color=Muted,fontSize=11.sp,
-                    textAlign=androidx.compose.ui.text.style.TextAlign.Center,modifier=Modifier.fillMaxWidth().padding(top=10.dp))
+                Text(
+                    "Coverage and Scanned Files Management System",
+                    color = Muted,
+                    fontSize = 10.sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
-            Spacer(Modifier.weight(1f))
-            Text("Supabase PostgreSQL • GitHub Actions APK • Drive V2",color=Muted,fontSize=10.sp,
-                textAlign=androidx.compose.ui.text.style.TextAlign.Center,modifier=Modifier.fillMaxWidth().padding(bottom=4.dp))
         }
     }
 }
