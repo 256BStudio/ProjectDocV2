@@ -177,28 +177,46 @@ class MainActivity : ComponentActivity() {
         }
     }
     private val driveSignIn = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == RESULT_OK) {
-            runCatching {
-                GoogleSignIn.getSignedInAccountFromIntent(result.data).getResult(ApiException::class.java)
-            }.onSuccess { account ->
-                driveAccount = account.email.orEmpty()
-                prefs.edit().putString("drive_account", driveAccount).apply()
-                scheduleDriveSync()
-                if (webReady) pushWebSnapshot(persist = true)
-                android.widget.Toast.makeText(this, "Google Drive connected.", android.widget.Toast.LENGTH_SHORT).show()
-            }.onFailure { error ->
-                Log.e("ProjectDocDrive", "Google Drive sign-in failed", error)
+        when (result.resultCode) {
+            RESULT_OK -> {
+                try {
+                    val account = GoogleSignIn.getSignedInAccountFromIntent(result.data)
+                        .getResult(ApiException::class.java)
+                    val email = account.email.orEmpty()
+                    if (email.isBlank()) error("Google did not return an account email.")
+                    driveAccount = email
+                    prefs.edit().putString("drive_account", email).apply()
+                    try {
+                        scheduleDriveSync()
+                    } catch (syncError: Exception) {
+                        Log.e("ProjectDocDrive", "Drive connected but sync could not be queued", syncError)
+                        android.widget.Toast.makeText(
+                            this,
+                            "Google Drive connected. Automatic sync could not start yet.",
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                    }
+                    android.widget.Toast.makeText(this, "Google Drive connected: $email", android.widget.Toast.LENGTH_SHORT).show()
+                } catch (error: Exception) {
+                    Log.e("ProjectDocDrive", "Google Drive sign-in result failed", error)
+                    android.widget.Toast.makeText(
+                        this,
+                        "Google sign-in failed (${(error as? ApiException)?.statusCode ?: error.localizedMessage ?: "Unknown error"}). Check the Android OAuth client, package name and SHA-1.",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+            RESULT_CANCELED -> {
+                android.widget.Toast.makeText(this, "Google Drive sign-in was cancelled.", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            else -> {
+                Log.e("ProjectDocDrive", "Unexpected sign-in result: ${result.resultCode}")
                 android.widget.Toast.makeText(
                     this,
-                    "Google sign-in failed: ${(error as? ApiException)?.statusCode ?: error.localizedMessage ?: "Unknown error"}. Check the Google OAuth Android client and SHA-1 configuration.",
+                    "Google Drive sign-in did not complete. Please check Google Play Services and try again.",
                     android.widget.Toast.LENGTH_LONG
                 ).show()
             }
-        } else if (result.resultCode == RESULT_CANCELED) {
-            android.widget.Toast.makeText(this, "Google Drive sign-in was cancelled.", android.widget.Toast.LENGTH_SHORT).show()
-        } else {
-            Log.e("ProjectDocDrive", "Unexpected sign-in result: ${result.resultCode}")
-            android.widget.Toast.makeText(this, "Google Drive sign-in could not start. Please check Google Play Services.", android.widget.Toast.LENGTH_LONG).show()
         }
     }
     private fun connectDrive() {
