@@ -254,6 +254,31 @@ class MainActivity : ComponentActivity() {
         ).show()
     }
 
+    @Suppress("DEPRECATION")
+    private fun installedSigningSha1(): String = runCatching {
+        val packageInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            packageManager.getPackageInfo(
+                packageName,
+                android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+            )
+        } else {
+            packageManager.getPackageInfo(
+                packageName,
+                android.content.pm.PackageManager.GET_SIGNATURES
+            )
+        }
+        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            packageInfo.signingInfo?.apkContentsSigners
+        } else {
+            packageInfo.signatures
+        }
+        val certificate = signatures?.firstOrNull()?.toByteArray()
+            ?: return@runCatching "unavailable"
+        java.security.MessageDigest.getInstance("SHA-1")
+            .digest(certificate)
+            .joinToString(":") { byte -> "%02X".format(byte) }
+    }.getOrElse { "unavailable (${it.javaClass.simpleName})" }
+
     private fun connectDrive() {
         try {
             // Google recommends separating app authentication from API authorization.
@@ -306,17 +331,47 @@ class MainActivity : ComponentActivity() {
                         error
                     )
                     val failureText = when (apiError?.statusCode) {
-                        8 -> "Google Play services returned an internal authorization error (8)."
-                        10 -> "Google rejected this app's OAuth configuration (10). Check the installed APK signing SHA-1 and Android OAuth client."
+                        8 -> "Google returned INTERNAL_ERROR (8) before showing the Drive permission screen."
+                        10 -> "Google reported DEVELOPER_ERROR (10). The Android OAuth client configuration must match this installed app."
                         else -> "Google Drive authorization failed" +
                             (apiError?.let { " (${it.statusCode}: ${it.status.statusMessage})" }
                                 ?: ": ${error.localizedMessage}")
                     }
-                    android.widget.Toast.makeText(
-                        this,
-                        failureText,
-                        android.widget.Toast.LENGTH_LONG
-                    ).show()
+                    val diagnostics = buildString {
+                        appendLine("Project DOC Google Drive diagnostics")
+                        appendLine("App package: $packageName")
+                        appendLine("Installed APK signing SHA-1: ${installedSigningSha1()}")
+                        appendLine("Google Play services availability: $playServicesStatus")
+                        appendLine("Google Play services version: ${playServicesVersion ?: "not detected"}")
+                        appendLine("Authorization status code: ${apiError?.statusCode ?: "not an ApiException"}")
+                        appendLine("Authorization status message: ${apiError?.status?.statusMessage ?: "none"}")
+                        appendLine("Exception type: ${error.javaClass.name}")
+                        appendLine("Exception message: ${error.localizedMessage ?: "none"}")
+                        appendLine("Requested scope: https://www.googleapis.com/auth/drive")
+                    }
+                    Log.e("ProjectDocDrive", diagnostics, error)
+                    runOnUiThread {
+                        android.app.AlertDialog.Builder(this)
+                            .setTitle("Google Drive Connection Failed")
+                            .setMessage("$failureText\n\n$diagnostics")
+                            .setPositiveButton("Copy Diagnostics") { _, _ ->
+                                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE)
+                                    as android.content.ClipboardManager
+                                clipboard.setPrimaryClip(
+                                    android.content.ClipData.newPlainText(
+                                        "Project DOC Drive diagnostics",
+                                        diagnostics
+                                    )
+                                )
+                                android.widget.Toast.makeText(
+                                    this,
+                                    "Diagnostics copied. Paste them into the support chat.",
+                                    android.widget.Toast.LENGTH_LONG
+                                ).show()
+                            }
+                            .setNegativeButton("Close", null)
+                            .show()
+                    }
                 }
         } catch (error: Exception) {
             Log.e("ProjectDocDrive", "Unable to start Google Drive authorization", error)
