@@ -72,6 +72,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -2049,6 +2050,7 @@ private fun LoginScreen(
 private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTab:(String)->Unit,notice:String,setNotice:(String)->Unit,scope:CoroutineScope,signOut:()->Unit) {
     var metrics by remember { mutableStateOf(JSONObject()) }; var people by remember { mutableStateOf(emptyList<DocProfile>()) }; var files by remember { mutableStateOf(emptyList<AdminFile>()) }; var activeAssignments by remember { mutableStateOf(emptyList<AdminAssignment>()) }; var assignmentSearch by remember { mutableStateOf("") }; var fileSearch by remember { mutableStateOf("") }
     val context=LocalContext.current
+    val searchKeyboardOptions = remember { KeyboardOptions(keyboardType=KeyboardType.Text, imeAction=ImeAction.Search) }
     var fullName by remember { mutableStateOf("") }; var username by remember { mutableStateOf("") }; var password by remember { mutableStateOf("") }; var role by remember { mutableStateOf("coverage") }; var editingId by remember { mutableStateOf("") }; var editUsername by remember { mutableStateOf("") }; var editPassword by remember { mutableStateOf("") }
     var overviewSearch by remember { mutableStateOf("") }; var overviewExpanded by remember { mutableStateOf(false) }; var overviewPage by remember { mutableIntStateOf(0) }; var search by remember { mutableStateOf("") }; var project by remember { mutableStateOf("") }; var lot by remember { mutableStateOf("") }; var region by remember { mutableStateOf("") }; var division by remember { mutableStateOf("") }; var schoolSearch by remember { mutableStateOf("") }
     var schools by remember { mutableStateOf(emptyList<SchoolOption>()) }; var canLoadMoreSchools by remember { mutableStateOf(false) }; var pickedSchools by remember { mutableStateOf(setOf<Long>()) }; var pickedPeople by remember { mutableStateOf(setOf<String>()) }; var currentAssignmentsExpanded by remember { mutableStateOf(false) }
@@ -2082,7 +2084,7 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
                 item{Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){Metric("Active Personnel",metrics.optInt("personnel").toString(),Modifier.weight(1f));Metric("Active Lots",metrics.optInt("lots").toString(),Modifier.weight(1f))}}
                 item{Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){Metric("Assigned Schools",metrics.optInt("schools").toString(),Modifier.weight(1f));Metric("Drive Files",metrics.optInt("uploaded").toString(),Modifier.weight(1f))}}
                 item{Heading("Active School Assignments")}
-                item{OutlinedTextField(overviewSearch,{overviewSearch=it;overviewPage=0},Modifier.fillMaxWidth(),label={Text("Search Project, Lot, SID or School Name")},singleLine=true)}
+                item{OutlinedTextField(overviewSearch,{overviewSearch=it;overviewPage=0},Modifier.fillMaxWidth(),label={Text("Search Project, Lot, SID or School Name")},singleLine=true,keyboardOptions=searchKeyboardOptions)}
                 val overviewRows = activeAssignments.groupBy { "${it.project}|${it.lot}|${it.schoolId}|${it.schoolName}" }.values.toList()
                     .filter { group -> overviewSearch.isBlank() || group.first().let { a -> listOf(a.project,a.lot,a.schoolId,a.schoolName).any { it.contains(overviewSearch,true) } } }
                 val overviewPageCount = maxOf(1,(overviewRows.size+19)/20)
@@ -2115,7 +2117,7 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
                 item{OutlinedTextField(password,{password=it},Modifier.fillMaxWidth(),label={Text("Temporary Password (8+ characters)")},singleLine=true,visualTransformation=PasswordVisualTransformation())}
                 item{Text("Personnel Access Type",fontWeight=FontWeight.SemiBold);Row{listOf("field" to "Field","coverage" to "Coverage","scanner" to "Scanner").forEach{(v,l)->FilterChip(role==v,{role=v},{Text(l)})}}}
                 item{Button(onClick={scope.launch{runCatching{SupabaseApi.adminAction(token,JSONObject().put("action","create_personnel").put("full_name",fullName).put("username",username).put("password",password).put("role",role))}.onSuccess{setNotice("Account created: $username");fullName="";username="";password="";people=SupabaseApi.personnel(token)}.onFailure{setNotice(it.message.orEmpty())}}},Modifier.fillMaxWidth()){Text("Create Personnel Account")}}
-                item{Heading("Active Personnel")};item{OutlinedTextField(search,{search=it},Modifier.fillMaxWidth(),label={Text("Search by Username")},singleLine=true)}
+                item{Heading("Active Personnel")};item{OutlinedTextField(search,{search=it},Modifier.fillMaxWidth(),label={Text("Search by Username")},singleLine=true,keyboardOptions=searchKeyboardOptions)}
                 items(people.filter{it.role!="admin"&&(search.isBlank()||it.username.contains(search,true)||it.displayName.contains(search,true))}){person->
                     Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
                         PersonRow(person,
@@ -2154,7 +2156,7 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
                         }
                     }
                 }
-                item{OutlinedTextField(schoolSearch,{schoolSearch=it},Modifier.fillMaxWidth(),label={Text("5. Search Schools by SID or Name")},singleLine=true,enabled=division.isNotBlank())}
+                item{OutlinedTextField(schoolSearch,{schoolSearch=it},Modifier.fillMaxWidth(),label={Text("5. Search Schools by SID or Name")},singleLine=true,enabled=division.isNotBlank(),keyboardOptions=searchKeyboardOptions)}
                 item{OutlinedButton(onClick={scope.launch{runCatching{SupabaseApi.searchSchools(token,schoolSearch,project,lot,region,division,0)}.onSuccess{schools=it;canLoadMoreSchools=it.size==100;pickedSchools=emptySet()}.onFailure{setNotice(it.message.orEmpty())}}},Modifier.fillMaxWidth(),enabled=division.isNotBlank()){Text("Search School Catalog")}}
                 if(canLoadMoreSchools) item{OutlinedButton(onClick={scope.launch{runCatching{SupabaseApi.searchSchools(token,schoolSearch,project,lot,region,division,schools.size)}.onSuccess{next->schools=schools+next;canLoadMoreSchools=next.size==100}.onFailure{setNotice(it.message.orEmpty())}}},Modifier.fillMaxWidth()){Text("Load More Schools")}}
                 item {
@@ -2221,7 +2223,7 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
                     Text(if(currentAssignmentsExpanded)"Hide Current Active School Assignments ▲" else "View Current Active School Assignments ▼")
                 }}
                 if(currentAssignmentsExpanded) {
-                    item{OutlinedTextField(assignmentSearch,{assignmentSearch=it},Modifier.fillMaxWidth(),label={Text("Search by Personnel, SID, School or Project")},singleLine=true)}
+                    item{OutlinedTextField(assignmentSearch,{assignmentSearch=it},Modifier.fillMaxWidth(),label={Text("Search by Personnel, SID, School or Project")},singleLine=true,keyboardOptions=searchKeyboardOptions)}
                     items(activeAssignments.filter { a -> val q=assignmentSearch.trim(); q.isBlank() || listOf(a.displayName,a.username,a.project,a.lot,a.schoolId,a.schoolName,a.region,a.division,a.type).any{it.contains(q,true)} }) { assignment ->
                         Row(Modifier.fillMaxWidth().background(Color(0xFFEEF2F6),RoundedCornerShape(12.dp))
                             .border(1.dp,Color(0xFFD0D8E2),RoundedCornerShape(12.dp)).padding(10.dp),verticalAlignment=Alignment.CenterVertically) {
@@ -2238,7 +2240,7 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
             }
             else -> LazyColumn(Modifier.weight(1f).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
                 item{Heading("School Files")}
-                item{OutlinedTextField(fileSearch,{fileSearch=it},Modifier.fillMaxWidth(),label={Text("Search Project, Lot, SID, School or File")},singleLine=true)}
+                item{OutlinedTextField(fileSearch,{fileSearch=it},Modifier.fillMaxWidth(),label={Text("Search Project, Lot, SID, School or File")},singleLine=true,keyboardOptions=searchKeyboardOptions)}
                 items(files.filter { f -> val q=fileSearch.trim(); q.isBlank() || listOf(f.project,f.lot,f.schoolId,f.schoolName,f.fileName,f.category).any{it.contains(q,true)} }) { file ->
                     Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(14.dp)).padding(12.dp)) {
                         Row(verticalAlignment=Alignment.CenterVertically) {
@@ -2265,7 +2267,7 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
                 if(notice.isNotBlank()) item{Text(notice,color=Navy,fontSize=11.sp)}
             }
         }
-        NavigationBar(containerColor=Color.White){tabs.forEach{t->NavigationBarItem(tab==t,{setTab(t)},icon={Icon(when(t){"Overview"->Icons.Default.Dashboard;"Assign Projects"->Icons.Default.Assignment;"Accounts"->Icons.Default.People;else->Icons.Default.Folder},t)},label={Text(if(t=="Assign Projects")"Assign" else t,fontSize=9.sp)})}}
+        Row(Modifier.fillMaxWidth().background(Color.White).border(1.dp,Color(0xFFD0D8E2)).padding(horizontal=6.dp,vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)) { tabs.forEach { t -> val active=tab==t; Column(Modifier.weight(1f).clickable { setTab(t) }.background(if(active)Color(0xFFE6EEFF) else Color.Transparent,RoundedCornerShape(12.dp)).padding(vertical=7.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(3.dp)) { Icon(when(t){"Overview"->Icons.Default.Dashboard;"Assign Projects"->Icons.Default.Assignment;"Accounts"->Icons.Default.People;else->Icons.Default.Folder},contentDescription=t,tint=if(active)Navy else Muted,modifier=Modifier.size(18.dp)); Text(if(t=="Assign Projects")"Assign" else t,fontSize=9.sp,fontWeight=FontWeight.SemiBold,color=if(active)Navy else Muted) } } }
     }
 }
 
@@ -2277,6 +2279,7 @@ private fun PersonnelPanel(
     savePhoto:(String,SchoolAssignment,String)->String,saveImage:(Uri,SchoolAssignment,String)->String,savePdf:(Uri,SchoolAssignment,String,String)->String,removeSubmission:(SchoolAssignment,String)->Boolean,
     isDone:(SchoolAssignment,String)->Boolean,submissionState:(SchoolAssignment,String)->String,submissionFileName:(SchoolAssignment,String)->String,onSaved:(SchoolAssignment,String)->Unit
 ) {
+    val searchKeyboardOptions = remember { KeyboardOptions(keyboardType=KeyboardType.Text, imeAction=ImeAction.Search) }
     var search by remember{mutableStateOf("")};var filter by remember{mutableStateOf("All Schools")};var message by remember{mutableStateOf("")};var instructionTask by remember{mutableStateOf("")};var otherType by remember{mutableStateOf("SN")};var customOther by remember{mutableStateOf("")};var pageLimit by remember{mutableIntStateOf(20)};var paperSize by remember{mutableStateOf("A4")};var scannerMode by remember{mutableStateOf("Automatic")}
     val canPhoto=p.role=="coverage"||p.role=="field";val canScan=p.role=="scanner"||p.role=="field"
     val schools=assignments.filter{(p.role=="field")||(canPhoto&&it.type=="coverage")||(canScan&&it.type=="scanner")}.distinctBy{it.schoolCatalogId}
@@ -2477,7 +2480,7 @@ private fun PersonnelPanel(
                 if(message.isNotBlank())item{Text(message,color=Navy,fontSize=11.sp)}
             }
             else->LazyColumn(Modifier.weight(1f).padding(14.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
-                item{OutlinedTextField(search,{search=it},Modifier.fillMaxWidth(),label={Text("Search Assigned Schools")},singleLine=true)}
+                item{OutlinedTextField(search,{search=it},Modifier.fillMaxWidth(),label={Text("Search Assigned Schools")},singleLine=true,keyboardOptions=searchKeyboardOptions)}
                 item{Row(horizontalArrangement=Arrangement.spacedBy(5.dp)){listOf("All Schools","Incomplete","Submitted").forEach{v->FilterChip(filter==v,{filter=v},{Text(v,fontSize=10.sp)})}}}
                 items(visibleSchools){s->val completed=tasks.count{isDone(s,it)};val complete=tasks.isNotEmpty()&&completed==tasks.size;Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(24.dp)).border(1.dp,Color(0xFFD0D8E2),RoundedCornerShape(24.dp)).padding(13.dp)){
                     Text("${s.schoolId} - ${s.schoolName}",fontWeight=FontWeight.Bold,color=Ink,fontSize=13.sp);Text("${s.project} - ${s.lot}",color=Muted,fontSize=10.sp);Text("Region: ${s.region} • Division: ${s.division}",color=Muted,fontSize=10.sp)
@@ -2502,7 +2505,7 @@ private fun PersonnelPanel(
             }
             AlertDialog(onDismissRequest={instructionTask=""},title={Text(instructionTask)},text={Text(instruction)},confirmButton={TextButton(onClick={instructionTask=""}){Text("Got It")}})
         }
-        NavigationBar(containerColor=Color.White){listOf("Overview","Assigned Schools","Work").forEach{v->NavigationBarItem(tab==v,{if(v!="Work"||selected!=null)setTab(v)},icon={Icon(when(v){"Overview"->Icons.Default.Dashboard;"Assigned Schools"->Icons.Default.School;else->Icons.Default.Work},v)},label={Text(if(v=="Assigned Schools")"Assigned" else v,fontSize=9.sp)})}}
+        Row(Modifier.fillMaxWidth().background(Color.White).border(1.dp,Color(0xFFD0D8E2)).padding(horizontal=6.dp,vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)) { listOf("Overview","Assigned Schools","Work").forEach { v -> val active=tab==v; Column(Modifier.weight(1f).clickable { if(v!="Work"||selected!=null)setTab(v) }.background(if(active)Color(0xFFE6EEFF) else Color.Transparent,RoundedCornerShape(12.dp)).padding(vertical=7.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(3.dp)) { Icon(when(v){"Overview"->Icons.Default.Dashboard;"Assigned Schools"->Icons.Default.School;else->Icons.Default.Work},contentDescription=v,tint=if(active)Navy else Muted,modifier=Modifier.size(18.dp)); Text(if(v=="Assigned Schools")"Assigned" else v,fontSize=9.sp,fontWeight=FontWeight.SemiBold,color=if(active)Navy else Muted) } } }
     }
 }
 
