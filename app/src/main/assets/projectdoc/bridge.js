@@ -57,6 +57,13 @@
       state.user = null;
       document.getElementById("main-app").classList.remove("active");
       document.getElementById("login-screen").style.display = "flex";
+      const loginButton = document.querySelector("#login-screen .btn-primary");
+      if (loginButton) {
+        loginButton.disabled = false;
+        loginButton.textContent = "Sign In";
+      }
+      const passwordField = document.getElementById("login-password");
+      if (passwordField) passwordField.value = "";
     }
   }
 
@@ -65,6 +72,8 @@
     onLoginError: message => {
       const btn = document.querySelector("#login-screen .btn-primary");
       if (btn) { btn.disabled = false; btn.textContent = "Sign In"; }
+      const passwordField = document.getElementById("login-password");
+      if (passwordField) passwordField.value = "";
       showToast(message || "Login failed.");
     },
     onNotice: message => showToast(message || ""),
@@ -95,7 +104,17 @@
     Native.login(username, password);
   };
 
-  window.signOut = function () { state.tab = "overview"; state.selectedSchoolId = ""; Native.signOut(); };
+  window.signOut = function () {
+    state.tab = "overview";
+    state.selectedSchoolId = "";
+    const button = document.querySelector("#login-screen .btn-primary");
+    if (button) { button.disabled = false; button.textContent = "Sign In"; }
+    const username = document.getElementById("login-username");
+    const password = document.getElementById("login-password");
+    if (username) username.value = "";
+    if (password) password.value = "";
+    Native.signOut();
+  };
   window.toggleOnline = function () {
     Native.refresh();
     showToast("Refreshing connection status…");
@@ -158,8 +177,8 @@
           <div class="box-header" style="margin-top:12px;margin-bottom:6px;">
             <div class="item-title">Schools (${candidates.length})</div>
             <div style="display:flex;gap:5px;">
-              <button class="mini-btn" onclick="state.assignSchoolIds=${JSON.stringify(candidates.map(s=>String(s.catalogId)))};renderContent();">Select All</button>
-              <button class="mini-btn" onclick="state.assignSchoolIds=[];renderContent();">Unselect All</button>
+              <button class="mini-btn" onclick="selectAllAssignSchools()">Select All</button>
+              <button class="mini-btn" onclick="clearAssignSchools()">Unselect All</button>
             </div>
           </div>
           <input class="input" style="margin-bottom:8px;" placeholder="Search by SID or School Name…" value="${esc(state.assignSchoolSearch)}"
@@ -176,8 +195,8 @@
         <div class="box-header" style="margin-bottom:6px;">
           <div class="box-title">2. Assign to Account</div>
           <div style="display:flex;gap:5px;">
-            <button class="mini-btn" onclick="state.assignUsernames=${JSON.stringify(accounts.filter(a=>a.active).map(a=>a.username))};renderContent();">Select All</button>
-            <button class="mini-btn" onclick="state.assignUsernames=[];renderContent();">Unselect All</button>
+            <button class="mini-btn" onclick="selectAllAssignUsers()">Select All</button>
+            <button class="mini-btn" onclick="clearAssignUsers()">Unselect All</button>
           </div>
         </div>
         <input class="input" style="margin-bottom:8px;" placeholder="Search by Username…" value="${esc(state.assignAccountSearch)}"
@@ -195,6 +214,37 @@
         </div>
         <button class="btn btn-primary" style="margin-top:12px;" onclick="saveProjectDocAssignments()">Save Assignments</button>
       </div>`;
+  };
+
+  window.selectAllAssignSchools = function () {
+    const query = String(state.assignSchoolSearch || "").trim().toLowerCase();
+    const visible = (state.assignCandidates || []).filter(s =>
+      String(s.sid || s.id).toLowerCase().includes(query) ||
+      String(s.name || "").toLowerCase().includes(query)
+    );
+    const selected = new Set((state.assignSchoolIds || []).map(String));
+    visible.forEach(s => selected.add(String(s.catalogId)));
+    state.assignSchoolIds = Array.from(selected);
+    renderContent();
+  };
+  window.clearAssignSchools = function () {
+    state.assignSchoolIds = [];
+    renderContent();
+  };
+  window.selectAllAssignUsers = function () {
+    const query = String(state.assignAccountSearch || "").trim().toLowerCase();
+    const visible = (state.accounts || []).filter(a =>
+      a.role !== "admin" && a.active &&
+      (!query || String(a.username || "").toLowerCase().includes(query))
+    );
+    const selected = new Set(state.assignUsernames || []);
+    visible.forEach(a => selected.add(a.username));
+    state.assignUsernames = Array.from(selected);
+    renderContent();
+  };
+  window.clearAssignUsers = function () {
+    state.assignUsernames = [];
+    renderContent();
   };
 
   window.toggleAssignSchool = function (id) {
