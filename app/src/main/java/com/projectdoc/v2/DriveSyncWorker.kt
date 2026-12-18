@@ -183,7 +183,10 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                         .put("local_uri", localUri).put("file_size_bytes", bytes.size)
                         .put("submitted_at", now)
                         .put("sync_status", "synced").put("updated_at", now)
-                    val existingSubmission = submissionExists(driveFileId, supabaseToken)
+                    // Prefer the stable Supabase row ID carried by a recapture queue.
+                    // Fall back to the Drive ID lookup to recover from interrupted syncs.
+                    val existingSubmission = item.optString("submission_id").takeIf { it.isNotBlank() }
+                        ?: submissionExists(driveFileId, supabaseToken)
                     val submissionId = existingSubmission ?: insertSubmission(submission, supabaseToken)
                     if (existingSubmission != null) updateSubmission(existingSubmission, submission, supabaseToken)
                     var completedRecord = JSONObject(item.toString())
