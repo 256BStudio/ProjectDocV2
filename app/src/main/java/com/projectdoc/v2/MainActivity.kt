@@ -163,6 +163,9 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var projectDocWebView: WebView
     private var webReady = false
+    private var webRefreshActive = false
+    private var webSyncStatus = "idle"
+    private var lastWebSyncAt = 0L
     private var webProfile: DocProfile? = null
     private var webToken: String = ""
     private var webRefreshToken: String = ""
@@ -499,6 +502,12 @@ class MainActivity : ComponentActivity() {
         window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
 
         webProfile = SupabaseApi.parseProfile(prefs.getString("profile", "").orEmpty())
+        lastWebSyncAt = prefs.getLong("last_web_sync_at", 0L)
+        webSyncStatus = when {
+            webProfile == null -> "idle"
+            networkAvailable() -> "refreshing"
+            else -> "offline"
+        }
         webToken = prefs.getString("access_token", "").orEmpty()
         webRefreshToken = prefs.getString("refresh_token", "").orEmpty()
         webAssignments = readCachedAssignments()
@@ -891,7 +900,6 @@ class MainActivity : ComponentActivity() {
                 super.onPageFinished(view, url)
                 webReady = true
                 pushWebSnapshot(persist = false)
-                if (webProfile != null) lifecycleScope.launch { refreshWebData() }
             }
         }
         view.addJavascriptInterface(ProjectDocJsBridge(), "ProjectDocNative")
@@ -962,79 +970,127 @@ class MainActivity : ComponentActivity() {
     }
 
     private suspend fun refreshWebData() {
-        val profile = webProfile ?: run { pushWebSnapshot(persist = false); return }
-        if (!networkAvailable()) {
-            webAssignments = readCachedAssignments()
-            pushWebSnapshot(persist = false)
-            return
-        }
+        // Several lifecycle events can request a refresh close together. Keep one
+        // request active so an older response cannot overwrite a newer snapshot.
+        if (webRefreshActive) return
+        webRefreshActive = true
         try {
-            if (webRefreshToken.isNotBlank()) {
-                runCatching { SupabaseApi.refreshSession(webRefreshToken) }.onSuccess { session ->
-                    webToken = session.optString("access_token", webToken)
-                    webRefreshToken = session.optString("refresh_token", webRefreshToken)
-                    prefs.edit().putString("access_token", webToken)
-                        .putString("refresh_token", webRefreshToken).apply()
-                }
+            val profile = webProfile ?: run {
+                webSyncStatus = "idle"
+                pushWebSnapshot(persist = false)
+                return
             }
-            webAssignments = SupabaseApi.assignments(webToken, profile.id)
-            val cached = JSONArray()
-            webAssignments.forEach { s ->
-                cached.put(JSONObject().put("id", s.id).put("schoolCatalogId", s.schoolCatalogId)
-                    .put("project", s.project).put("lot", s.lot).put("region", s.region)
-                    .put("division", s.division).put("schoolId", s.schoolId)
-                    .put("schoolName", s.schoolName).put("type", s.type))
+            if (!networkAvailable()) {
+                webSyncStatus = "offline"
+                webAssignments = readCachedAssignments()
+                pushWebSnapshot(persist = false)
+                return
             }
-            prefs.edit().putString("cached_assignments", cached.toString()).apply()
 
-            if (profile.role.equals("admin", true)) {
-                // Load each admin dataset independently so a failure in an unrelated
-                // panel cannot prevent already-synced evidence from reaching the UI.
-                webPeople = runCatching { SupabaseApi.personnel(webToken) }
-                    .getOrElse { error -> webMessage("Personnel refresh failed: ${error.message ?: "server error"}"); webPeople }
-                webAdminFiles = runCatching { SupabaseApi.adminFiles(webToken) }
-                    .getOrElse { error -> webMessage("Uploaded evidence refresh failed: ${error.message ?: "server error"}"); webAdminFiles }
-                webAdminAssignments = runCatching { SupabaseApi.adminAssignments(webToken) }
-                    .getOrElse { error -> webMessage("Assignment refresh failed: ${error.message ?: "server error"}"); webAdminAssignments }
-                webMetrics = runCatching { SupabaseApi.adminOverview(webToken) }
-                    .getOrElse { error -> webMessage("Overview metrics refresh failed: ${error.message ?: "server error"}"); webMetrics }
-                webMetrics.put("uploaded", maxOf(webMetrics.optInt("uploaded"), webAdminFiles.size))
-            } else {
-                runCatching { SupabaseApi.submissions(webToken, profile.id) }
-                    .onSuccess { remoteRows ->
-                        webRemoteSubmissions = remoteRows
-                        val activeRows = remoteRows.filter { it.deletedAt.isBlank() && it.driveFileId.isNotBlank() }
-                        Log.i("ProjectDocEvidence", "Supabase returned ${remoteRows.size} submissions for ${profile.username}; active Drive-backed rows=${activeRows.size}; school IDs=${activeRows.map { it.schoolCatalogId }.distinct()}")
-                        val remoteIds = remoteRows.map { it.id }.toSet()
-                        val remoteDone = JSONArray()
-                        synchronized(ProjectDocQueueLock.lock) {
-                            val oldCompleted = JSONArray(prefs.getString("completed_files", "[]"))
-                            for (i in 0 until oldCompleted.length()) {
-                                val old = oldCompleted.optJSONObject(i) ?: continue
-                                val submissionId = old.optString("submission_id")
-                                if (submissionId.isBlank() || submissionId !in remoteIds) remoteDone.put(old)
-                            }
-                            activeRows.forEach { row ->
-                                remoteDone.put(JSONObject().put("submission_id", row.id).put("assignment_id", row.assignmentId)
-                                    .put("school_catalog_id", row.schoolCatalogId).put("task", row.task)
-                                    .put("file_name", row.fileName).put("mime_type", row.mimeType)
-                                    .put("local_uri", row.localUri).put("drive_file_id", row.driveFileId)
-                                    .put("drive_web_url", row.driveUrl).put("drive_folder_id", row.folderId)
-                                    .put("drive_folder_path", row.folderPath))
-                            }
-                            prefs.edit().putString("completed_files", remoteDone.toString()).commit()
-                        }
-                    }
-                    .onFailure { error ->
-                        Log.e("ProjectDocEvidence", "Personnel submissions refresh failed for ${profile.username}", error)
-                        webMessage("Evidence refresh failed: ${error.message ?: "server error"}. Showing the last saved records.")
-                    }
-            }
-            pushWebSnapshot(persist = true)
-        } catch (error: Exception) {
-            webAssignments = readCachedAssignments()
+            webSyncStatus = "refreshing"
+            // This snapshot activates the startup gate for a cached online session.
             pushWebSnapshot(persist = false)
-            webMessage("Using saved offline data. " + (error.message ?: "Server unavailable."))
+
+            try {
+                if (webRefreshToken.isNotBlank()) {
+                    runCatching { SupabaseApi.refreshSession(webRefreshToken) }.onSuccess { session ->
+                        webToken = session.optString("access_token", webToken)
+                        webRefreshToken = session.optString("refresh_token", webRefreshToken)
+                        prefs.edit().putString("access_token", webToken)
+                            .putString("refresh_token", webRefreshToken).apply()
+                    }
+                }
+                webAssignments = SupabaseApi.assignments(webToken, profile.id)
+                val cached = JSONArray()
+                webAssignments.forEach { s ->
+                    cached.put(JSONObject().put("id", s.id).put("schoolCatalogId", s.schoolCatalogId)
+                        .put("project", s.project).put("lot", s.lot).put("region", s.region)
+                        .put("division", s.division).put("schoolId", s.schoolId)
+                        .put("schoolName", s.schoolName).put("type", s.type))
+                }
+                prefs.edit().putString("cached_assignments", cached.toString()).apply()
+
+                // Do not advance Last Synced unless every core dataset for this role
+                // was retrieved successfully.
+                var allDatasetsLoaded = true
+                if (profile.role.equals("admin", true)) {
+                    // Keep datasets independent so one failure does not discard other
+                    // successful updates, but report the overall refresh as incomplete.
+                    webPeople = runCatching { SupabaseApi.personnel(webToken) }
+                        .getOrElse { error ->
+                            allDatasetsLoaded = false
+                            webMessage("Personnel refresh failed: ${error.message ?: "server error"}")
+                            webPeople
+                        }
+                    webAdminFiles = runCatching { SupabaseApi.adminFiles(webToken) }
+                        .getOrElse { error ->
+                            allDatasetsLoaded = false
+                            webMessage("Uploaded evidence refresh failed: ${error.message ?: "server error"}")
+                            webAdminFiles
+                        }
+                    webAdminAssignments = runCatching { SupabaseApi.adminAssignments(webToken) }
+                        .getOrElse { error ->
+                            allDatasetsLoaded = false
+                            webMessage("Assignment refresh failed: ${error.message ?: "server error"}")
+                            webAdminAssignments
+                        }
+                    webMetrics = runCatching { SupabaseApi.adminOverview(webToken) }
+                        .getOrElse { error ->
+                            allDatasetsLoaded = false
+                            webMessage("Overview metrics refresh failed: ${error.message ?: "server error"}")
+                            webMetrics
+                        }
+                    webMetrics.put("uploaded", maxOf(webMetrics.optInt("uploaded"), webAdminFiles.size))
+                } else {
+                    runCatching { SupabaseApi.submissions(webToken, profile.id) }
+                        .onSuccess { remoteRows ->
+                            webRemoteSubmissions = remoteRows
+                            val activeRows = remoteRows.filter { it.deletedAt.isBlank() && it.driveFileId.isNotBlank() }
+                            Log.i("ProjectDocEvidence", "Supabase returned ${remoteRows.size} submissions for ${profile.username}; active Drive-backed rows=${activeRows.size}; school IDs=${activeRows.map { it.schoolCatalogId }.distinct()}")
+                            val remoteIds = remoteRows.map { it.id }.toSet()
+                            val remoteDone = JSONArray()
+                            synchronized(ProjectDocQueueLock.lock) {
+                                val oldCompleted = JSONArray(prefs.getString("completed_files", "[]"))
+                                for (i in 0 until oldCompleted.length()) {
+                                    val old = oldCompleted.optJSONObject(i) ?: continue
+                                    val submissionId = old.optString("submission_id")
+                                    if (submissionId.isBlank() || submissionId !in remoteIds) remoteDone.put(old)
+                                }
+                                activeRows.forEach { row ->
+                                    remoteDone.put(JSONObject().put("submission_id", row.id).put("assignment_id", row.assignmentId)
+                                        .put("school_catalog_id", row.schoolCatalogId).put("task", row.task)
+                                        .put("file_name", row.fileName).put("mime_type", row.mimeType)
+                                        .put("local_uri", row.localUri).put("drive_file_id", row.driveFileId)
+                                        .put("drive_web_url", row.driveUrl).put("drive_folder_id", row.folderId)
+                                        .put("drive_folder_path", row.folderPath))
+                                }
+                                prefs.edit().putString("completed_files", remoteDone.toString()).commit()
+                            }
+                        }
+                        .onFailure { error ->
+                            allDatasetsLoaded = false
+                            Log.e("ProjectDocEvidence", "Personnel submissions refresh failed for ${profile.username}", error)
+                            webMessage("Evidence refresh failed: ${error.message ?: "server error"}. Showing the last saved records.")
+                        }
+                }
+
+                if (allDatasetsLoaded) {
+                    lastWebSyncAt = System.currentTimeMillis()
+                    prefs.edit().putLong("last_web_sync_at", lastWebSyncAt).apply()
+                    webSyncStatus = "synced"
+                } else {
+                    webSyncStatus = "error"
+                }
+                pushWebSnapshot(persist = true)
+            } catch (error: Exception) {
+                webAssignments = readCachedAssignments()
+                webSyncStatus = "error"
+                pushWebSnapshot(persist = false)
+                webMessage("Latest records could not be refreshed. Showing the last saved records. " +
+                    (error.message ?: "Server unavailable."))
+            }
+        } finally {
+            webRefreshActive = false
         }
     }
 
@@ -1258,6 +1314,7 @@ class MainActivity : ComponentActivity() {
         return JSONObject().put("profile", profileJson).put("isOnline", networkAvailable())
             .put("driveConnected", prefs.getString("drive_account", "").orEmpty().isNotBlank())
             .put("introPlayed", prefs.getBoolean("intro_seen", false))
+            .put("dataSyncStatus", webSyncStatus).put("lastSyncedAt", lastWebSyncAt)
             .put("accounts", accountsJson).put("schools", schoolsJson).put("files", filesJson)
             .put("offlineQueue", queueJson).put("activeAssignments", assignmentsJson)
             .put("metrics", webMetrics).put("catalog", catalogJson).put("pendingCount", pendingRows.length())
@@ -1299,7 +1356,9 @@ class MainActivity : ComponentActivity() {
                 return runCatching {
                     JSONObject(raw).put("isOnline", networkAvailable())
                         .put("driveConnected", prefs.getString("drive_account", "").orEmpty().isNotBlank())
-                        .put("introPlayed", prefs.getBoolean("intro_seen", false)).toString()
+                        .put("introPlayed", prefs.getBoolean("intro_seen", false))
+                        .put("dataSyncStatus", webSyncStatus)
+                        .put("lastSyncedAt", prefs.getLong("last_web_sync_at", lastWebSyncAt)).toString()
                 }.getOrElse { buildWebSnapshot().toString() }
             }
             return buildWebSnapshot().toString()
@@ -1328,6 +1387,7 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface fun signOut() {
             webProfile = null
+            webSyncStatus = "idle"
             webToken = ""
             webRefreshToken = ""
             webAssignments = emptyList()
