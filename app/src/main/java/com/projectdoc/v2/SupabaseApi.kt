@@ -19,7 +19,7 @@ data class SchoolAssignment(
 data class SchoolOption(val id: Long, val project: String, val lot: String, val region: String, val division: String, val sid: String, val name: String)
 data class AdminFile(val id:String,val category:String,val fileName:String,val mimeType:String,val driveUrl:String,val reviewStatus:String,val submittedAt:String,val project:String,val lot:String,val schoolId:String,val schoolName:String,val region:String,val division:String,val uploader:String)
 data class AdminAssignment(val id:String,val profileId:String,val displayName:String,val username:String,val role:String,val type:String,val project:String,val lot:String,val region:String,val division:String,val schoolId:String,val schoolName:String)
-data class RemoteSubmission(val id:String,val assignmentId:String,val schoolCatalogId:Long,val task:String,val fileName:String,val mimeType:String,val driveFileId:String,val driveUrl:String,val folderId:String,val folderPath:String,val localUri:String,val deletedAt:String)
+data class RemoteSubmission(val id:String,val assignmentId:String,val schoolCatalogId:Long,val assignmentType:String,val task:String,val fileName:String,val mimeType:String,val driveFileId:String,val driveUrl:String,val folderId:String,val folderPath:String,val localUri:String,val deletedAt:String)
 data class LoginResult(val accessToken: String, val refreshToken: String, val profile: DocProfile)
 
 object SupabaseApi {
@@ -131,14 +131,16 @@ object SupabaseApi {
     }
 
     suspend fun submissions(token:String,profileId:String):List<RemoteSubmission> {
-        val path="/rest/v1/submissions?select=id,assignment_id,category,file_name,mime_type,drive_file_id,drive_web_url,drive_folder_id,drive_folder_path,local_uri,deleted_at,assignments(school_catalog_id)&uploaded_by=eq.$profileId&order=submitted_at.desc&limit=1000"
+        // RLS limits this response to the admin, uploader, or current active assignees
+        // for the same school and task. Do not filter by uploaded_by: work follows
+        // the school when it is reassigned and follows the account across devices.
+        val path="/rest/v1/submissions?select=id,assignment_id,school_catalog_id,assignment_type,category,file_name,mime_type,drive_file_id,drive_web_url,drive_folder_id,drive_folder_path,local_uri,deleted_at&order=submitted_at.desc&limit=1000"
         val rows=JSONArray(execute(request(path,token)))
         return buildList {
             for(i in 0 until rows.length()) {
                 val row=rows.getJSONObject(i)
-                val assignment=row.optJSONObject("assignments") ?: JSONObject()
-                add(RemoteSubmission(row.optString("id"),row.optString("assignment_id"),assignment.optLong("school_catalog_id"),
-                    row.optString("category"),row.optString("file_name"),row.optString("mime_type"),row.optString("drive_file_id"),
+                add(RemoteSubmission(row.optString("id"),row.optString("assignment_id"),row.optLong("school_catalog_id"),
+                    row.optString("assignment_type"),row.optString("category"),row.optString("file_name"),row.optString("mime_type"),row.optString("drive_file_id"),
                     row.optString("drive_web_url"),row.optString("drive_folder_id"),row.optString("drive_folder_path"),
                     row.optString("local_uri"),row.optString("deleted_at")))
             }
