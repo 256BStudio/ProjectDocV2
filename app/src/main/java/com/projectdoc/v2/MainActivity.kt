@@ -988,13 +988,21 @@ class MainActivity : ComponentActivity() {
             prefs.edit().putString("cached_assignments", cached.toString()).apply()
 
             if (profile.role.equals("admin", true)) {
-                webPeople = SupabaseApi.personnel(webToken)
-                webAdminFiles = SupabaseApi.adminFiles(webToken)
-                webAdminAssignments = SupabaseApi.adminAssignments(webToken)
-                webMetrics = SupabaseApi.adminOverview(webToken)
+                // Load each admin dataset independently so a failure in an unrelated
+                // panel cannot prevent already-synced evidence from reaching the UI.
+                webPeople = runCatching { SupabaseApi.personnel(webToken) }
+                    .getOrElse { error -> webMessage("Personnel refresh failed: ${error.message ?: "server error"}"); webPeople }
+                webAdminFiles = runCatching { SupabaseApi.adminFiles(webToken) }
+                    .getOrElse { error -> webMessage("Uploaded evidence refresh failed: ${error.message ?: "server error"}"); webAdminFiles }
+                webAdminAssignments = runCatching { SupabaseApi.adminAssignments(webToken) }
+                    .getOrElse { error -> webMessage("Assignment refresh failed: ${error.message ?: "server error"}"); webAdminAssignments }
+                webMetrics = runCatching { SupabaseApi.adminOverview(webToken) }
+                    .getOrElse { error -> webMessage("Overview metrics refresh failed: ${error.message ?: "server error"}"); webMetrics }
+                webMetrics.put("uploaded", maxOf(webMetrics.optInt("uploaded"), webAdminFiles.size))
             } else {
                 val remoteRows = SupabaseApi.submissions(webToken, profile.id)
                 webRemoteSubmissions = remoteRows
+                Log.i("ProjectDocEvidence", "Supabase returned ${remoteRows.size} submissions for ${profile.username}; active Drive-backed rows=${remoteRows.count { it.deletedAt.isBlank() && it.driveFileId.isNotBlank() }}")
                 val remoteIds = remoteRows.map { it.id }.toSet()
                 val remoteDone = JSONArray()
                 synchronized(ProjectDocQueueLock.lock) {
