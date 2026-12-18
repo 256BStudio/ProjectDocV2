@@ -1936,7 +1936,7 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
                     val school=group.first()
                     val required=mutableSetOf<String>()
                     if(group.any{it.type.equals("coverage",true)}) required.addAll(listOf("Package/Item","Receiving Personnel","Delivery Signage"))
-                    if(group.any{it.type.equals("scanner",true)}) required.addAll(listOf("Delivery Receipt (DR)","Inspection and Acceptance Report (IAR)","Inventory Transfer Report (ITR)","Certificate of Complete Delivery (CCD)","Others"))
+                    if(group.any{it.type.equals("scanner",true)}) required.addAll(listOf("Delivery Receipt (DR)","Inspection and Acceptance Report (IAR)","Inventory Transfer Report (ITR)","Certificate of Complete Delivery (CCD)"))
                     val uploaded=files.filter{it.project==school.project&&it.lot==school.lot&&it.schoolId==school.schoolId}.map{it.category}
                     val complete=required.isNotEmpty()&&required.all{task->uploaded.any{category->category.equals(task,true)||(task=="Others"&&category.startsWith("Others",true))}}
                     Column(Modifier.fillMaxWidth().background(Color(0xFFEEF2F6),RoundedCornerShape(12.dp)).border(1.dp,Color(0xFFD0D8E2),RoundedCornerShape(12.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
