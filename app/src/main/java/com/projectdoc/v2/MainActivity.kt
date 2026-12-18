@@ -202,28 +202,76 @@ class MainActivity : ComponentActivity() {
                 .getAuthorizationResultFromIntent(result.data)
             completeDriveAuthorization(authorization)
         } catch (error: ApiException) {
-            Log.e(
-                "ProjectDocDrive",
-                "Drive authorization response could not be parsed; activityResultCode=${result.resultCode}, statusCode=${error.statusCode}, statusMessage=${error.status.statusMessage}",
-                error
-            )
             val message = when (error.statusCode) {
-                13 -> "Google Drive permission was cancelled or denied. Please approve the requested Drive access."
-                12501 -> "Google Drive permission was cancelled."
-                else -> "Google Drive authorization failed (${error.statusCode}: ${error.status.statusMessage ?: error.localizedMessage})."
+                13, 12501 -> "Google Drive permission was cancelled or denied."
+                8 -> "Google returned INTERNAL_ERROR (8) while processing the authorization response."
+                10 -> "Google reported DEVELOPER_ERROR (10) while processing the authorization response."
+                else -> "Google Drive authorization response failed (${error.statusCode}: ${error.status.statusMessage ?: error.localizedMessage})."
             }
-            android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
-        } catch (error: Exception) {
-            Log.e(
-                "ProjectDocDrive",
-                "Unable to process Drive authorization response; activityResultCode=${result.resultCode}",
-                error
+            showDriveAuthorizationDiagnostics(
+                stage = "getAuthorizationResultFromIntent",
+                failureText = message,
+                error = error,
+                activityResultCode = result.resultCode
             )
-            android.widget.Toast.makeText(
-                this,
-                "Unable to complete Google Drive authorization: ${error.localizedMessage ?: "Unknown error"}",
-                android.widget.Toast.LENGTH_LONG
-            ).show()
+        } catch (error: Exception) {
+            showDriveAuthorizationDiagnostics(
+                stage = "authorization activity result processing",
+                failureText = "Unable to complete Google Drive authorization: ${error.localizedMessage ?: "Unknown error"}",
+                error = error,
+                activityResultCode = result.resultCode
+            )
+        }
+    }
+
+    private fun showDriveAuthorizationDiagnostics(
+        stage: String,
+        failureText: String,
+        error: Throwable,
+        activityResultCode: Int? = null
+    ) {
+        val apiError = error as? ApiException
+        val playServicesStatus = com.google.android.gms.common.GoogleApiAvailability
+            .getInstance().isGooglePlayServicesAvailable(this)
+        val playServicesVersion = runCatching {
+            packageManager.getPackageInfo("com.google.android.gms", 0).versionName
+        }.getOrNull()
+        val diagnostics = buildString {
+            appendLine("Project DOC Google Drive diagnostics")
+            appendLine("Failure stage: $stage")
+            appendLine("App package: $packageName")
+            appendLine("Installed APK signing SHA-1: ${installedSigningSha1()}")
+            appendLine("Google Play services availability: $playServicesStatus")
+            appendLine("Google Play services version: ${playServicesVersion ?: "not detected"}")
+            appendLine("Authorization status code: ${apiError?.statusCode ?: "not an ApiException"}")
+            appendLine("Authorization status message: ${apiError?.status?.statusMessage ?: "none"}")
+            appendLine("Activity result code: ${activityResultCode ?: "not applicable"}")
+            appendLine("Exception type: ${error.javaClass.name}")
+            appendLine("Exception message: ${error.localizedMessage ?: "none"}")
+            appendLine("Requested scope: https://www.googleapis.com/auth/drive")
+        }
+        Log.e("ProjectDocDrive", diagnostics, error)
+        runOnUiThread {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Google Drive Connection Failed")
+                .setMessage("$failureText\\n\\n$diagnostics")
+                .setPositiveButton("Copy Diagnostics") { _, _ ->
+                    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE)
+                        as android.content.ClipboardManager
+                    clipboard.setPrimaryClip(
+                        android.content.ClipData.newPlainText(
+                            "Project DOC Drive diagnostics",
+                            diagnostics
+                        )
+                    )
+                    android.widget.Toast.makeText(
+                        this,
+                        "Diagnostics copied. Paste them into the support chat.",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                }
+                .setNegativeButton("Close", null)
+                .show()
         }
     }
 
