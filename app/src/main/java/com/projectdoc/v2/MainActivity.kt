@@ -33,6 +33,8 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.activity.ComponentActivity
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
@@ -88,6 +90,7 @@ private val Muted = Color(0xFF434E5B)
 class MainActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("projectdoc_v2", Context.MODE_PRIVATE) }
     private var resumeCounter by mutableIntStateOf(0)
+    private var driveAccount by mutableStateOf("")
     private lateinit var projectDocWebView: WebView
     private var webReady = false
     private var webProfile: DocProfile? = null
@@ -123,7 +126,8 @@ class MainActivity : ComponentActivity() {
             runCatching {
                 GoogleSignIn.getSignedInAccountFromIntent(result.data).getResult(ApiException::class.java)
             }.onSuccess { account ->
-                prefs.edit().putString("drive_account", account.email.orEmpty()).apply()
+                driveAccount = account.email.orEmpty()
+                prefs.edit().putString("drive_account", driveAccount).apply()
                 scheduleDriveSync()
                 if (webReady) pushWebSnapshot(persist = true)
                 android.widget.Toast.makeText(this, "Google Drive connected.", android.widget.Toast.LENGTH_SHORT).show()
@@ -193,13 +197,17 @@ class MainActivity : ComponentActivity() {
                 lifecycleScope.launch { refreshWebData() }
             }
         }
-        // Keep Android system bars visible and reserve their insets for the app content.
-        // Fullscreen caused the WebView to extend underneath the status/navigation controls.
-        window.statusBarColor = android.graphics.Color.rgb(241,244,249)
-        window.navigationBarColor = android.graphics.Color.rgb(241,244,249)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            window.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
-                android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        // Compose reserves system-bar and keyboard insets for all app screens.
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
+        }
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = true
+            isAppearanceLightNavigationBars = true
         }
         window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         webProfile = SupabaseApi.parseProfile(prefs.getString("profile", "").orEmpty())
@@ -207,7 +215,65 @@ class MainActivity : ComponentActivity() {
         webRefreshToken = prefs.getString("refresh_token", "").orEmpty()
         webAssignments = readCachedAssignments()
         restoreCachedWebSnapshot()
-        mountProjectDocWebView()
+        driveAccount = prefs.getString("drive_account", "").orEmpty()
+
+        val launchCamera: (((String) -> Unit, (Uri) -> Unit) -> Unit) = { onPhoto, onGallery ->
+            photoResult = onPhoto
+            photoGalleryResult = onGallery
+            camera.launch(Intent(this@MainActivity, PhotoCaptureActivity::class.java))
+        }
+        val launchGallery: (((Uri) -> Unit) -> Unit) = { callback ->
+            galleryResult = callback
+            gallery.launch("image/*")
+        }
+        val launchScanner: ((String, Int, String, (Uri) -> Unit) -> Unit) = { mode, pageLimit, paperSize, callback ->
+            pdfResult = callback
+            if (mode.equals("Manual", true)) {
+                manualScanner.launch(Intent(this@MainActivity, ManualDocumentCaptureActivity::class.java)
+                    .putExtra("page_limit", pageLimit.coerceIn(1, 100))
+                    .putExtra("paper_size", paperSize))
+            } else {
+                val options = GmsDocumentScannerOptions.Builder()
+                    .setGalleryImportAllowed(true)
+                    .setPageLimit(pageLimit.coerceIn(1, 100))
+                    .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
+                    .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+                    .build()
+                GmsDocumentScanning.getClient(options).getStartScanIntent(this@MainActivity)
+                    .addOnSuccessListener { scanner.launch(IntentSenderRequest.Builder(it).build()) }
+                    .addOnFailureListener { error ->
+                        android.widget.Toast.makeText(
+                            this@MainActivity,
+                            "Scanner could not start: ${error.localizedMessage ?: "Please try again."}",
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                    }
+            }
+        }
+        setContent {
+            MaterialTheme {
+                Box(
+                    Modifier.fillMaxSize()
+                        .background(Canvas)
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .imePadding()
+                ) {
+                    ProjectDocApp(
+                        prefs = prefs,
+                        resumeCounter = resumeCounter,
+                        onConnectDrive = { connectDrive() },
+                        driveAccount = driveAccount,
+                        onCamera = launchCamera,
+                        onGallery = launchGallery,
+                        onScanner = launchScanner,
+                        savePhoto = { path, school, task -> storePhoto(path, school, task) },
+                        saveImage = { uri, school, task -> storeGallery(uri, school, task) },
+                        savePdf = { uri, school, task, paper -> storePdf(uri, school, task, paper) },
+                        removeSubmission = { school, task -> removePending(school, task) }
+                    )
+                }
+            }
+        }
     }
 
     private fun clean(s:String)=s.trim().replace(Regex("[^A-Za-z0-9 ._-]"),"").replace(Regex("\\s+")," ")
