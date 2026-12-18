@@ -168,7 +168,9 @@
     if (state.role === "admin" && tab === "assign" && !state.catalog.projects.length) {
       Native.loadCatalog("project_name", "", "", "");
     }
-    if (state.role === "admin" && tab === "accounts") Native.refresh();
+    // Refresh the Supabase snapshot whenever the user opens a data-bearing panel.
+    // This keeps newly uploaded/reassigned school evidence from remaining stale in the UI.
+    if (["overview","schools","work","files","accounts"].includes(tab)) Native.refresh();
   };
   window.syncNow = function () {
     if (syncRequested) return;
