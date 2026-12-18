@@ -582,6 +582,7 @@ class MainActivity : ComponentActivity() {
             .put("assignment_id", s.id)
             .put("uploaded_by", SupabaseApi.parseProfile(prefs.getString("profile","").orEmpty())?.id.orEmpty())
             .put("school_catalog_id", s.schoolCatalogId)
+            .put("assignment_type", s.type)
             .put("school_id", s.schoolId).put("school_name", s.schoolName)
             .put("project", s.project).put("lot", s.lot)
             .put("region", s.region).put("division", s.division)
