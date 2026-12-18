@@ -106,9 +106,19 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                     var driveUrl = item.optString("drive_web_url")
                     var folderId = item.optString("drive_folder_id")
                     var folderPath = item.optString("drive_folder_path")
-                    if (driveFileId.isBlank()) {
-                        // All file types are stored directly inside the school folder.
-                        // Do not create PHOTO COVERAGE / SCANNED DOCUMENTS task subfolders.
+                    val taskName = item.optString("task")
+                    val submissionKey = item.optString("submission_key").ifBlank {
+                        val identity = if (taskName.equals("Others", true)) {
+                            "${item.optLong("school_catalog_id")}:Others:${item.optString("file_name")}:${item.optLong("created_at")}"
+                        } else "${item.optLong("school_catalog_id")}:${taskName.lowercase()}"
+                        java.security.MessageDigest.getInstance("SHA-256").digest(identity.toByteArray())
+                            .joinToString("") { byte -> "%02x".format(byte) }
+                    }
+                    item.put("submission_key", submissionKey)
+
+                    // All file types are stored directly inside the school folder.
+                    // Never create separate task subfolders.
+                    if (folderId.isBlank()) {
                         val segments = listOf(
                             item.optString("project"), item.optString("lot"), item.optString("region"),
                             item.optString("division"),
@@ -119,51 +129,76 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                         for (segment in segments) { parent = findOrCreateFolder(parent, segment, googleToken); path += segment }
                         folderId = parent
                         folderPath = path.joinToString("/")
-                        val uploaded = upload(parent, item.optString("file_name"), item.optString("mime_type"), bytes, googleToken)
-                        driveFileId = uploaded.optString("id")
-                        driveUrl = uploaded.optString("webViewLink")
-                        if (driveFileId.isBlank()) throw IllegalStateException("Drive did not return a file ID.")
-                        item.put("drive_file_id", driveFileId).put("drive_web_url", driveUrl)
-                            .put("drive_folder_id", folderId).put("drive_folder_path", folderPath)
-                        synchronized(ProjectDocQueueLock.lock) {
-                            val latest=JSONArray(prefs.getString("pending_files","[]"))
-                            val checkpoint=JSONArray()
-                            for(j in 0 until latest.length()) {
-                                val current=latest.getJSONObject(j)
-                                checkpoint.put(if(current.optString("local_uri")==localUri) item else current)
+                    }
+
+                    if (driveFileId.isBlank()) {
+                        // Recover a file created by a previous interrupted attempt before
+                        // creating anything new. This prevents duplicate Drive files.
+                        driveFileId = findBySubmissionKey(folderId, submissionKey, googleToken).orEmpty()
+                    }
+                    val uploaded = if (driveFileId.isBlank()) {
+                        upload(folderId, item.optString("file_name"), item.optString("mime_type"), bytes, googleToken, submissionKey)
+                    } else {
+                        updateDriveFile(driveFileId, item.optString("mime_type"), bytes, googleToken)
+                    }
+                    if (driveFileId.isBlank()) driveFileId = uploaded.optString("id")
+                    if (driveFileId.isBlank()) throw IllegalStateException("Drive did not return a file ID.")
+                    driveUrl = uploaded.optString("webViewLink", driveUrl)
+                    item.put("drive_file_id", driveFileId).put("drive_web_url", driveUrl)
+                        .put("drive_folder_id", folderId).put("drive_folder_path", folderPath)
+
+                    // Checkpoint the Drive identity by submission key, not by local URI:
+                    // a recapture may replace the local file while this worker is running.
+                    synchronized(ProjectDocQueueLock.lock) {
+                        val latest = JSONArray(prefs.getString("pending_files", "[]"))
+                        val checkpoint = JSONArray()
+                        for (j in 0 until latest.length()) {
+                            val current = latest.getJSONObject(j)
+                            val matches = current.optString("submission_key") == submissionKey ||
+                                (current.optString("submission_key").isBlank() && current.optString("local_uri") == localUri)
+                            if (matches) {
+                                current.put("submission_key", submissionKey)
+                                current.put("drive_file_id", driveFileId).put("drive_web_url", driveUrl)
+                                current.put("drive_folder_id", folderId).put("drive_folder_path", folderPath)
                             }
-                            prefs.edit().putString("pending_files",checkpoint.toString()).commit()
+                            checkpoint.put(current)
                         }
+                        prefs.edit().putString("pending_files", checkpoint.toString()).commit()
                     }
 
                     val submission = JSONObject()
                         .put("assignment_id", item.getString("assignment_id"))
                         .put("uploaded_by", item.getString("uploaded_by"))
-                        .put("category", item.getString("task"))
+                        .put("category", taskName)
                         .put("file_name", item.getString("file_name"))
                         .put("mime_type", item.optString("mime_type"))
                         .put("drive_file_id", driveFileId).put("drive_web_url", driveUrl)
                         .put("drive_folder_id", folderId).put("drive_folder_path", folderPath)
-                        .put("local_uri", localUri).put("file_size_bytes", bytes.size).put("sync_status", "synced")
-                    val submissionId = submissionExists(driveFileId, supabaseToken) ?: insertSubmission(submission, supabaseToken)
-                    val stillQueued=synchronized(ProjectDocQueueLock.lock) {
-                        val latest=JSONArray(prefs.getString("pending_files","[]"))
-                        val next=JSONArray()
-                        var found=false
-                        for(j in 0 until latest.length()) {
-                            val current=latest.getJSONObject(j)
-                            if(current.optString("local_uri")==localUri) {
-                                current.put("submission_id",submissionId)
-                                current.put("drive_file_id",driveFileId)
-                                current.put("drive_web_url",driveUrl)
-                                current.put("drive_folder_id",folderId)
-                                current.put("drive_folder_path",folderPath)
-                                found=true
+                        .put("local_uri", localUri).put("file_size_bytes", bytes.size)
+                        .put("sync_status", "synced").put("updated_at", java.time.Instant.now().toString())
+                    val existingSubmission = submissionExists(driveFileId, supabaseToken)
+                    val submissionId = existingSubmission ?: insertSubmission(submission, supabaseToken)
+                    if (existingSubmission != null) updateSubmission(existingSubmission, submission, supabaseToken)
+                    var completedRecord = JSONObject(item.toString())
+                    val stillQueued = synchronized(ProjectDocQueueLock.lock) {
+                        val latest = JSONArray(prefs.getString("pending_files", "[]"))
+                        val next = JSONArray()
+                        var found = false
+                        for (j in 0 until latest.length()) {
+                            val current = latest.getJSONObject(j)
+                            val matches = current.optString("submission_key") == submissionKey ||
+                                (current.optString("submission_key").isBlank() && current.optString("local_uri") == localUri)
+                            if (matches) {
+                                current.put("submission_id", submissionId)
+                                current.put("drive_file_id", driveFileId).put("drive_web_url", driveUrl)
+                                current.put("drive_folder_id", folderId).put("drive_folder_path", folderPath)
+                                completedRecord = JSONObject(current.toString())
+                                found = true
                             }
                             next.put(current)
                         }
-                        prefs.edit().putString("pending_files",next.toString()).commit()
-                        if(found) saveCompleted(item,submissionId,driveFileId,driveUrl,folderId,folderPath)
+                        prefs.edit().putString("pending_files", next.toString()).commit()
+                        if (found) saveCompleted(completedRecord, submissionId, driveFileId, driveUrl, folderId, folderPath)
                         found
                     }
                     if(!stillQueued) {
@@ -253,9 +288,32 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
         return created.getString("id")
     }
 
-    private fun upload(parentId: String, name: String, mime: String, bytes: ByteArray, token: String): JSONObject {
+    private fun findBySubmissionKey(parentId: String, submissionKey: String, token: String): String? {
+        val escaped = submissionKey.replace("\\", "\\\\").replace("'", "\\'")
+        val query = "'$parentId' in parents and appProperties has { key='projectdoc_submission_key' and value='$escaped' } and trashed=false"
+        val url = "https://www.googleapis.com/drive/v3/files?q=${URLEncoder.encode(query, "UTF-8")}&fields=files(id,name,webViewLink)&pageSize=5"
+        return http.newCall(Request.Builder().url(url).header("Authorization", "Bearer $token").get().build()).execute().use {
+            val raw = it.body?.string().orEmpty()
+            if (!it.isSuccessful) throw IllegalStateException("Drive idempotency lookup failed (${it.code}).")
+            JSONObject(raw).optJSONArray("files")?.optJSONObject(0)?.optString("id")?.takeIf(String::isNotBlank)
+        }
+    }
+
+    private fun updateDriveFile(fileId: String, mime: String, bytes: ByteArray, token: String): JSONObject {
+        val url = "https://www.googleapis.com/upload/drive/v3/files/${URLEncoder.encode(fileId, "UTF-8")}?uploadType=media&fields=id,webViewLink"
+        val request = Request.Builder().url(url).header("Authorization", "Bearer $token")
+            .patch(bytes.toRequestBody(mime.ifBlank { "application/octet-stream" }.toMediaType())).build()
+        return http.newCall(request).execute().use {
+            val raw = it.body?.string().orEmpty()
+            if (!it.isSuccessful) throw IllegalStateException("Drive file overwrite failed (${it.code}).")
+            JSONObject(raw)
+        }
+    }
+
+    private fun upload(parentId: String, name: String, mime: String, bytes: ByteArray, token: String, submissionKey: String): JSONObject {
         val boundary = "projectdoc-${UUID.randomUUID()}"
         val metadata = JSONObject().put("name", name).put("parents", JSONArray().put(parentId))
+            .put("appProperties", JSONObject().put("projectdoc_submission_key", submissionKey))
         val body = ByteArrayOutputStream()
         body.write("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".toByteArray())
         body.write(metadata.toString().toByteArray())
@@ -279,6 +337,19 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
             if (!response.isSuccessful) throw IllegalStateException("Unable to verify uploaded file record.")
             val rows = JSONArray(response.body?.string().orEmpty())
             if (rows.length() > 0) rows.getJSONObject(0).optString("id") else null
+        }
+    }
+
+    private fun updateSubmission(id: String, data: JSONObject, token: String) {
+        val body = JSONObject(data.toString()).put("updated_at", java.time.Instant.now().toString())
+        val request = Request.Builder()
+            .url("${BuildConfig.SUPABASE_URL.trimEnd('/')}/rest/v1/submissions?id=eq.${URLEncoder.encode(id, "UTF-8")}")
+            .header("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+            .header("Authorization", "Bearer $token")
+            .header("Content-Type", "application/json")
+            .patch(body.toString().toRequestBody(jsonType)).build()
+        http.newCall(request).execute().use {
+            if (!it.isSuccessful) throw IllegalStateException("Unable to update existing submission record (${it.code}).")
         }
     }
 
