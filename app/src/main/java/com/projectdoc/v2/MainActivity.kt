@@ -1520,13 +1520,49 @@ private fun AdminPanel(p:DocProfile,token:String,online:Boolean,tab:String,setTa
                 item{OutlinedTextField(schoolSearch,{schoolSearch=it},Modifier.fillMaxWidth(),label={Text("5. Search Schools by SID or Name")},singleLine=true,enabled=division.isNotBlank())}
                 item{OutlinedButton(onClick={scope.launch{runCatching{SupabaseApi.searchSchools(token,schoolSearch,project,lot,region,division,0)}.onSuccess{schools=it;canLoadMoreSchools=it.size==100;pickedSchools=emptySet()}.onFailure{setNotice(it.message.orEmpty())}}},Modifier.fillMaxWidth(),enabled=division.isNotBlank()){Text("Search School Catalog")}}
                 if(canLoadMoreSchools) item{OutlinedButton(onClick={scope.launch{runCatching{SupabaseApi.searchSchools(token,schoolSearch,project,lot,region,division,schools.size)}.onSuccess{next->schools=schools+next;canLoadMoreSchools=next.size==100}.onFailure{setNotice(it.message.orEmpty())}}},Modifier.fillMaxWidth()){Text("Load More Schools")}}
-                item{Row(verticalAlignment=Alignment.CenterVertically){Text("Schools (${schools.size})",fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));Row{TextButton(onClick={pickedSchools=schools.map{it.id}.toSet()}){Text("Select All")};TextButton(onClick={pickedSchools=emptySet()}){Text("Unselect All")}}}}
+                item {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text("Schools (${schools.size})", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Button(
+                            onClick = { pickedSchools = schools.map { it.id }.toSet() },
+                            enabled = schools.isNotEmpty(),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
+                        ) { Text("Select All", fontSize = 10.sp) }
+                        OutlinedButton(
+                            onClick = { pickedSchools = emptySet() },
+                            enabled = pickedSchools.isNotEmpty(),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
+                        ) { Text("Unselect All", fontSize = 10.sp) }
+                    }
+                }
                 items(schools){s->Row(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(12.dp)).clickable{pickedSchools=if(s.id in pickedSchools)pickedSchools-s.id else pickedSchools+s.id}.padding(8.dp),verticalAlignment=Alignment.CenterVertically){
                     Checkbox(s.id in pickedSchools,{v->pickedSchools=if(v)pickedSchools+s.id else pickedSchools-s.id})
                     Column{Text("${s.sid} - ${s.name}",fontWeight=FontWeight.Bold,fontSize=12.sp);Text("${s.project} - ${s.lot} • ${s.region} • ${s.division}",fontSize=10.sp,color=Muted)}
                 }}
                 item{Heading("Assign To Personnel")}
-                item{Row(verticalAlignment=Alignment.CenterVertically){Text("Accounts",fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));Row{TextButton(onClick={pickedPeople=people.filter{it.active&&it.role!="admin"}.map{it.id}.toSet()}){Text("Select All")};TextButton(onClick={pickedPeople=emptySet()}){Text("Unselect All")}}}}
+                item {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text("Accounts", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Button(
+                            onClick = { pickedPeople = people.filter { it.active && it.role != "admin" }.map { it.id }.toSet() },
+                            enabled = people.any { it.active && it.role != "admin" },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
+                        ) { Text("Select All", fontSize = 10.sp) }
+                        OutlinedButton(
+                            onClick = { pickedPeople = emptySet() },
+                            enabled = pickedPeople.isNotEmpty(),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
+                        ) { Text("Unselect All", fontSize = 10.sp) }
+                    }
+                }
                 items(people.filter{it.role!="admin"}){person->
                     Row(Modifier.fillMaxWidth().background(Color(0xFFEEF2F6),RoundedCornerShape(12.dp))
                         .border(1.dp,Color(0xFFD0D8E2),RoundedCornerShape(12.dp)).padding(8.dp),
