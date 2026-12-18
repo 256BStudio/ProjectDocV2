@@ -553,12 +553,15 @@
     function switchTab(tab) { state.tab = tab; render(); }
 
     function getCounts(s) {
-      const pDone = Object.values(s.photoTasks).filter(t => t.status === 'Submitted').length;
-      const pTotal = Object.keys(s.photoTasks).length;
-      const sRequiredDone = Object.values(s.scanTasks).filter(t => t.status === 'Submitted').length;
-      const sTotal = Object.keys(s.scanTasks).length; // Exactly four required evidence documents.
-      const optionalOtherCount = Array.isArray(s.othersFiles) ? s.othersFiles.length : 0;
-      const sDone = sRequiredDone + optionalOtherCount; // Optional evidence increases the count, not the requirement.
+      const photoTasks = s && s.photoTasks && typeof s.photoTasks === 'object' ? s.photoTasks : {};
+      const scanTasks = s && s.scanTasks && typeof s.scanTasks === 'object' ? s.scanTasks : {};
+      const othersFiles = s && Array.isArray(s.othersFiles) ? s.othersFiles : [];
+      const pDone = Object.values(photoTasks).filter(t => t && t.status === 'Submitted').length;
+      const pTotal = Object.keys(photoTasks).length;
+      const sRequiredDone = Object.values(scanTasks).filter(t => t && t.status === 'Submitted').length;
+      const sTotal = Object.keys(scanTasks).length;
+      const optionalOtherCount = othersFiles.length;
+      const sDone = sRequiredDone + optionalOtherCount;
       return { pDone, pTotal, sDone, sRequiredDone, sTotal, optionalOtherCount };
     }
     function isComplete(s, role) {
@@ -569,15 +572,30 @@
     }
     function countAllFiles() {
       let total = 0;
-      state.schools.forEach(s => {
-        total += Object.values(s.photoTasks).filter(t => t.file).length;
-        total += Object.values(s.scanTasks).filter(t => t.file).length;
-        total += s.othersFiles.length;
+      (Array.isArray(state.schools) ? state.schools : []).forEach(s => {
+        const photos = s && s.photoTasks && typeof s.photoTasks === 'object' ? s.photoTasks : {};
+        const scans = s && s.scanTasks && typeof s.scanTasks === 'object' ? s.scanTasks : {};
+        const others = s && Array.isArray(s.othersFiles) ? s.othersFiles : [];
+        total += Object.values(photos).filter(t => t && t.file).length;
+        total += Object.values(scans).filter(t => t && t.file).length;
+        total += others.length;
       });
       return total;
     }
 
-    function render() { renderHeader(); renderContent(); renderBottomNav(); }
+    function render() {
+      renderHeader();
+      // Keep navigation available even if one dashboard record has malformed data.
+      renderBottomNav();
+      try {
+        renderContent();
+      } catch (error) {
+        console.error('Project DOC workspace render failed:', error);
+        const content = document.getElementById('app-content');
+        if (content) content.innerHTML = '<div class="curved-box"><div class="box-title">Workspace Could Not Load</div><div class="item-sub">Some records could not be displayed. Your account is still signed in. Use the navigation tabs or refresh the workspace.</div><button class="btn btn-primary" onclick="NativeProjectDocRefresh()">Refresh Workspace</button></div>';
+      }
+    }
+    window.NativeProjectDocRefresh = function() { if (window.ProjectDocNative && window.ProjectDocNative.refresh) window.ProjectDocNative.refresh(); };
 
     function dataSyncLineHTML() {
       const status = String(state.dataSyncStatus || 'idle').toLowerCase();
