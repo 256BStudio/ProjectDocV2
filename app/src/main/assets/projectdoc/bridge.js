@@ -456,7 +456,8 @@
       url.match(/[?&]id=([^&#]+)/i)?.[1];
     return fileId ? "https://drive.google.com/file/d/" + encodeURIComponent(fileId) + "/preview" : url;
   }
-  window.showInAppFilePreview = function(encodedUrl, fileName) {
+  window.showInAppFilePreview = function(encodedUrl, encodedName) {
+    const fileName = decodeURIComponent(encodedName || "Evidence");
     const url = inAppPreviewUrl(decodeURIComponent(encodedUrl || ""));
     if (!url) { showToast("Preview is not available for this file."); return; }
     openModal(`
@@ -484,7 +485,7 @@
             <div class="item-sub">${esc(f.category)} • ${esc(f.uploader)}</div>
             ${f.driveUrl ? `<iframe title="Preview ${esc(f.fileName)}" loading="lazy" src="${esc(inAppPreviewUrl(f.driveUrl))}" style="display:block;width:100%;height:116px;margin-top:8px;border:1px solid var(--border-hairline);border-radius:8px;background:#fff;pointer-events:none;"></iframe>` : '<div class="item-sub" style="margin-top:8px;">Preview unavailable — no Drive link was returned.</div>'}
             <div class="filter-row" style="margin-top:7px;">
-              <button class="btn btn-primary btn-sm" ${!f.driveUrl?'disabled':''} onclick="showInAppFilePreview('${encodeURIComponent(f.driveUrl||"")}','${esc(f.fileName)}')">View In App</button>
+              <button class="btn btn-primary btn-sm" ${!f.driveUrl?'disabled':''} onclick="showInAppFilePreview('${encodeURIComponent(f.driveUrl||"")}','${encodeURIComponent(f.fileName||"Evidence")}')">View In App</button>
               <button class="btn btn-tonal btn-sm" onclick="NativeProjectDocReview('${esc(f.id)}','Approved')">Approve</button>
               <button class="btn btn-danger btn-sm" onclick="NativeProjectDocReview('${esc(f.id)}','Needs Revision')">Needs Revision</button>
             </div>
@@ -495,7 +496,7 @@
 
   window.connectProjectDocDrive = function () { Native.connectDrive(); };
   window.NativeProjectDocReview = function (id,status) { Native.reviewFile(id,status); closeModal(); };
-  window.NativeProjectDocOpenFile = function (encoded) { try { Native.openFile(decodeURIComponent(encoded)); } catch (_) {} };
+  window.NativeProjectDocOpenFile = function (encoded) { window.showInAppFilePreview(encoded, "Evidence Preview"); };
 
   window.fieldOverviewHTML = function () {
     const totalQ = state.offlineQueue.reduce((sum,q)=>sum+Number(q.files||0),0);
