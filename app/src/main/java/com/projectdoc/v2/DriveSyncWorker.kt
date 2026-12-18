@@ -171,8 +171,6 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                         markSubmissionDeleted(submissionId,supabaseToken)
                         continue
                     }
-                } catch (e: UserRecoverableAuthException) {
-                    throw e
                 } catch (_: Exception) {
                     failed = true
                     remaining.put(item)
