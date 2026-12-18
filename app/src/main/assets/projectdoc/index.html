@@ -680,21 +680,46 @@
       }
     }
 
-    function adminOverviewHTML() {
-      const uniqueLots = new Set(state.schools.map(s => s.project + '-' + s.lot)).size;
-      const personnelOnly = state.accounts.filter(a => a.role !== 'admin');
-      const activePers = personnelOnly.filter(a => a.active).length;
-      // The server metric is the authoritative count of synced submissions. Use it
-      // as a fallback if any school/task card is still being hydrated locally.
-      const uploadedEvidence = Math.max(countAllFiles(), state.files.length, Number(state.metrics && state.metrics.uploaded || 0));
+    function adminSchoolResultsHTML() {
       const filtered = state.schools.filter(s => `${s.project} ${s.lot} ${s.id} ${s.name}`.toLowerCase().includes(state.adminSearch.toLowerCase()));
       const perPage = 20;
       const totalPages = Math.max(1, Math.ceil(filtered.length / perPage));
       if (state.adminPage > totalPages) state.adminPage = totalPages;
-      const visible = state.adminShowAll
-        ? filtered.slice((state.adminPage - 1) * perPage, state.adminPage * perPage)
-        : filtered.slice(0, 5);
-
+      const visible = state.adminShowAll ? filtered.slice((state.adminPage - 1) * perPage, state.adminPage * perPage) : filtered.slice(0, 5);
+      return `
+        <div class="list-stack">
+          ${visible.map(s => {
+            const done = isComplete(s, 'field');
+            return `<div class="list-item">
+              <div class="list-item-row"><div class="item-title">(${s.id}) ${s.name}</div><span class="badge ${done?'badge-green':'badge-amber'}">${done?'Completed':'In Progress'}</span></div>
+              <div class="item-sub">${s.project} • ${s.lot} • ${s.region} / ${s.division}</div>
+            </div>`;
+          }).join('')}
+        </div>
+        ${filtered.length > 5 ? `
+          <button class="btn btn-tonal btn-sm" style="width:100%;margin-top:10px;"
+            onclick="state.adminShowAll=!state.adminShowAll; state.adminPage=1; document.getElementById('admin-school-results').innerHTML=adminSchoolResultsHTML();">
+            ${state.adminShowAll ? 'Collapse to 5 ▲' : `Show All (${filtered.length}) ▼`}
+          </button>` : ''}
+        ${state.adminShowAll && totalPages > 1 ? `
+          <div class="pager">
+            <button class="mini-btn" ${state.adminPage<=1?'disabled':''} onclick="state.adminPage--; document.getElementById('admin-school-results').innerHTML=adminSchoolResultsHTML();">← Prev</button>
+            <span>Page ${state.adminPage} of ${totalPages}</span>
+            <button class="mini-btn" ${state.adminPage>=totalPages?'disabled':''} onclick="state.adminPage++; document.getElementById('admin-school-results').innerHTML=adminSchoolResultsHTML();">Next →</button>
+          </div>` : ''}`;
+    }
+    window.updateAdminSearch = function(value) {
+      state.adminSearch = value;
+      state.adminPage = 1;
+      const results = document.getElementById('admin-school-results');
+      if (results) results.innerHTML = adminSchoolResultsHTML();
+    };
+    function adminOverviewHTML() {
+      const uniqueLots = new Set(state.schools.map(s => s.project + '-' + s.lot)).size;
+      const personnelOnly = state.accounts.filter(a => a.role !== 'admin');
+      const activePers = personnelOnly.filter(a => a.active).length;
+      const uploadedEvidence = Math.max(countAllFiles(), state.files.length, Number(state.metrics && state.metrics.uploaded || 0));
+      const evidence = state.files.slice(0, 6);
       return `
         <div class="curved-box">
           <div class="kpi-grid">
@@ -705,34 +730,24 @@
           </div>
         </div>
         <div class="curved-box">
+          <div class="box-title" style="margin-bottom:8px;">Uploaded Evidence</div>
+          ${evidence.length ? `<div class="list-stack">${evidence.map(file => `
+            <div class="list-item">
+              <div class="item-title">${esc(file.category || 'Evidence')}</div>
+              <div class="item-sub">(${esc(file.schoolId || '')}) ${esc(file.schoolName || '')}</div>
+              <div class="path-box">${esc(file.fileName || '')}</div>
+              ${file.driveUrl ? `<a href="${esc(file.driveUrl)}" target="_blank" rel="noopener" class="item-sub">Open in Google Drive</a>` : ''}
+            </div>`).join('')}</div>` : '<div class="item-sub">No synced evidence records were returned from Supabase.</div>'}
+        </div>
+        <div class="curved-box">
           <div class="box-header">
             <div><div class="box-title">Active School Assignments</div><div class="box-sub">Search Project, Lot, School ID, School Name</div></div>
           </div>
-          <input class="input" style="margin-bottom:10px;" placeholder="Search..." value="${state.adminSearch}"
-            oninput="state.adminSearch=this.value; state.adminPage=1; renderContent();" />
-          <div class="list-stack">
-            ${visible.map(s => {
-              const done = isComplete(s, 'field');
-              return `<div class="list-item">
-                <div class="list-item-row"><div class="item-title">(${s.id}) ${s.name}</div><span class="badge ${done?'badge-green':'badge-amber'}">${done?'Completed':'In Progress'}</span></div>
-                <div class="item-sub">${s.project} • ${s.lot} • ${s.region} / ${s.division}</div>
-              </div>`;
-            }).join('')}
-          </div>
-          ${filtered.length > 5 ? `
-            <button class="btn btn-tonal btn-sm" style="width:100%;margin-top:10px;"
-              onclick="state.adminShowAll=!state.adminShowAll; state.adminPage=1; renderContent();">
-              ${state.adminShowAll ? 'Collapse to 5 ▲' : `Show All (${filtered.length}) ▼`}
-            </button>` : ''}
-          ${state.adminShowAll && totalPages > 1 ? `
-            <div class="pager">
-              <button class="mini-btn" ${state.adminPage<=1?'disabled':''} onclick="state.adminPage--; renderContent();">← Prev</button>
-              <span>Page ${state.adminPage} of ${totalPages}</span>
-              <button class="mini-btn" ${state.adminPage>=totalPages?'disabled':''} onclick="state.adminPage++; renderContent();">Next →</button>
-            </div>` : ''}
+          <input class="input" style="margin-bottom:10px;" placeholder="Search..." value="${esc(state.adminSearch)}"
+            oninput="updateAdminSearch(this.value)" />
+          <div id="admin-school-results">${adminSchoolResultsHTML()}</div>
         </div>`;
     }
-
     function adminAssignHTML() {
       const canSchools = state.assignProject && state.assignLot && state.assignRegion && state.assignDivision;
       const filteredSchools = canSchools ? state.schools.filter(s =>
