@@ -468,6 +468,18 @@
       offlineQueue: []
     };
 
+    // Escape dynamic text before inserting it into HTML templates.
+    // Keep this helper in the shared WebView scope for every workspace panel.
+    function esc(value) {
+      return String(value == null ? '' : value).replace(/[&<>"']/g, ch => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+      }[ch]));
+    }
+
     function showToast(msg) {
       const el = document.getElementById('toast');
       el.textContent = msg;
