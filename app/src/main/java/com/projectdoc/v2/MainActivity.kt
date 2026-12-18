@@ -367,82 +367,155 @@ class MainActivity : ComponentActivity() {
         removed
     }
 
-    private fun storePhoto(path:String,s:SchoolAssignment,t:String):String {
-        val source=File(path)
-        if(!source.exists()) error("Captured photo is missing.")
-        if(source.length()>9_900_000) { source.delete(); error("Photo exceeds the 9.9 MB limit.") }
-        val name=fileBase(s,t)+".jpg"
-        val values=ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME,name)
-            put(MediaStore.Images.Media.MIME_TYPE,"image/jpeg")
-            put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/ProjectDocV2/${clean(s.project)}/${clean(s.lot)}/${clean(s.region)}/${clean(s.division)}/${clean(s.project)}_${clean(s.schoolId)}_${clean(s.schoolName)}/PHOTO COVERAGE")
-            put(MediaStore.Images.Media.IS_PENDING,1)
+    // Shared public phone storage path for both JPG and PDF files.
+    // No task/category subfolders are created beneath a school folder.
+    private fun schoolFolderRelativePath(s: SchoolAssignment): String =
+        "ProjectDocV2/${clean(s.project)}/${clean(s.lot)}/${clean(s.region)}/${clean(s.division)}/${clean(s.project)}_${clean(s.schoolId)}_${clean(s.schoolName)}"
+
+    private fun writeLocalSchoolFile(name: String, mime: String, school: SchoolAssignment, source: File): String {
+        if (!source.exists()) error("The file to save is missing.")
+        if (source.length() > 9_900_000) error("File exceeds the 9.9 MB limit.")
+        val relativePath = schoolFolderRelativePath(school)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val collection = MediaStore.Files.getContentUri("external")
+            val destination = contentResolver.insert(collection, values)
+                ?: error("Android could not create the ProjectDocV2 school file.")
+            try {
+                source.inputStream().use { input ->
+                    contentResolver.openOutputStream(destination, "w").use { output ->
+                        if (output == null) error("Android could not open the school file for writing.")
+                        input.copyTo(output)
+                        output.flush()
+                    }
+                }
+                val size = contentResolver.openFileDescriptor(destination, "r")?.use { it.statSize } ?: source.length()
+                if (size > 9_900_000) error("File exceeds the 9.9 MB limit.")
+                values.clear()
+                values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                contentResolver.update(destination, values, null, null)
+                return destination.toString()
+            } catch (error: Exception) {
+                contentResolver.delete(destination, null, null)
+                throw error
+            }
         }
-        val uri=contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values) ?: error("Cannot create photo")
-        source.inputStream().use { input -> contentResolver.openOutputStream(uri).use { output ->
-            if(output==null) error("Cannot write photo")
-            input.copyTo(output)
-        } }
+
+        // Scoped-storage fallback for older Android versions. The app-specific
+        // external directory remains writable and the queued file is still syncable.
+        val folder = File(getExternalFilesDir(null), relativePath)
+        if (!folder.exists() && !folder.mkdirs()) error("Cannot create the ProjectDocV2 school folder.")
+        val destination = File(folder, name)
+        source.copyTo(destination, overwrite = true)
+        if (destination.length() > 9_900_000) {
+            destination.delete()
+            error("File exceeds the 9.9 MB limit.")
+        }
+        return destination.absolutePath
+    }
+
+    private fun storePhoto(path: String, s: SchoolAssignment, t: String): String {
+        val source = File(path)
+        if (!source.exists()) error("Captured photo is missing.")
+        if (source.length() > 9_900_000) {
+            source.delete()
+            error("Photo exceeds the 9.9 MB limit.")
+        }
+        val name = fileBase(s, t) + ".jpg"
+        val localUri = writeLocalSchoolFile(name, "image/jpeg", s, source)
         source.delete()
-        values.clear(); values.put(MediaStore.Images.Media.IS_PENDING,0); contentResolver.update(uri,values,null,null)
-        removePending(s,t)
-        addPending(s,t,name,"image/jpeg",uri.toString()); scheduleDriveSync(); return name
+        removePending(s, t)
+        addPending(s, t, name, "image/jpeg", localUri)
+        scheduleDriveSync()
+        return name
     }
-    private fun storeGallery(src:Uri,s:SchoolAssignment,t:String):String {
-        val name=fileBase(s,t)+".jpg"
-        val values=ContentValues().apply { put(MediaStore.Images.Media.DISPLAY_NAME,name); put(MediaStore.Images.Media.MIME_TYPE,"image/jpeg"); put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/ProjectDocV2/${clean(s.project)}/${clean(s.lot)}/${clean(s.region)}/${clean(s.division)}/${clean(s.project)}_${clean(s.schoolId)}_${clean(s.schoolName)}/PHOTO COVERAGE"); put(MediaStore.Images.Media.IS_PENDING,1) }
-        val dest=contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values) ?: error("Cannot create photo")
-        val bitmap=contentResolver.openInputStream(src)?.use { BitmapFactory.decodeStream(it) } ?: error("Cannot decode selected image")
-        val compressed=ByteArrayOutputStream()
-        var quality=92
-        do {
-            compressed.reset()
-            bitmap.compress(Bitmap.CompressFormat.JPEG,quality,compressed)
-            quality-=8
-        } while(compressed.size()>9_900_000 && quality>=64)
-        bitmap.recycle()
-        if(compressed.size()>9_900_000) { contentResolver.delete(dest,null,null); error("Photo exceeds the 9.9 MB limit.") }
-        contentResolver.openOutputStream(dest).use { output -> if(output==null) error("Cannot save selected image"); output.write(compressed.toByteArray()) }
-        values.clear(); values.put(MediaStore.Images.Media.IS_PENDING,0); contentResolver.update(dest,values,null,null)
-        removePending(s,t)
-        addPending(s,t,name,"image/jpeg",dest.toString()); scheduleDriveSync(); return name
+
+    private fun storeGallery(src: Uri, s: SchoolAssignment, t: String): String {
+        val name = fileBase(s, t) + ".jpg"
+        val bitmap = contentResolver.openInputStream(src)?.use { BitmapFactory.decodeStream(it) }
+            ?: error("Cannot decode selected image.")
+        val compressedFile = File(cacheDir, "projectdoc_gallery_${System.currentTimeMillis()}.jpg")
+        try {
+            var quality = 92
+            do {
+                FileOutputStream(compressedFile).use { output ->
+                    if (!bitmap.compress(Bitmap.CompressFormat.JPEG, quality, output)) {
+                        error("Cannot compress selected image.")
+                    }
+                }
+                quality -= 8
+            } while (compressedFile.length() > 9_900_000 && quality >= 64)
+            if (compressedFile.length() > 9_900_000) error("Photo exceeds the 9.9 MB limit.")
+            val localUri = writeLocalSchoolFile(name, "image/jpeg", s, compressedFile)
+            removePending(s, t)
+            addPending(s, t, name, "image/jpeg", localUri)
+            scheduleDriveSync()
+            return name
+        } finally {
+            bitmap.recycle()
+            compressedFile.delete()
+        }
     }
-    private fun storePdf(src:Uri,s:SchoolAssignment,t:String,paperSize:String):String {
-        val category=t.substringBefore("|")
-        val filenameCategory=t.substringAfter("|",category)
-        val name=fileBase(s,filenameCategory)+".pdf"
-        val resizedPdf=File(cacheDir,"projectdoc_${System.currentTimeMillis()}.pdf")
-        val pfd=if(src.scheme=="file") android.os.ParcelFileDescriptor.open(File(src.path ?: error("Missing PDF path")),android.os.ParcelFileDescriptor.MODE_READ_ONLY) else contentResolver.openFileDescriptor(src,"r") ?: error("Cannot open scanned PDF")
-        val renderer=PdfRenderer(pfd)
-        val dimensions=when(paperSize) { "Letter"->612 to 792; "8.5 x 14","Legal"->612 to 1008; else->595 to 842 }
-        val normalized=PdfDocument()
+
+    private fun storePdf(src: Uri, s: SchoolAssignment, t: String, paperSize: String): String {
+        val category = t.substringBefore("|")
+        val filenameCategory = t.substringAfter("|", category)
+        val name = fileBase(s, filenameCategory) + ".pdf"
+        val resizedPdf = File(cacheDir, "projectdoc_${System.currentTimeMillis()}.pdf")
+        val pfd = if (src.scheme == "file") {
+            ParcelFileDescriptor.open(
+                File(src.path ?: error("Missing PDF path")),
+                ParcelFileDescriptor.MODE_READ_ONLY
+            )
+        } else {
+            contentResolver.openFileDescriptor(src, "r") ?: error("Cannot open scanned PDF")
+        }
+        val renderer = PdfRenderer(pfd)
+        val dimensions = when (paperSize) {
+            "Letter" -> 612 to 792
+            "8.5 x 14", "Legal" -> 612 to 1008
+            else -> 595 to 842
+        }
+        val normalized = PdfDocument()
         try {
             FileOutputStream(resizedPdf).use { output ->
-                for(index in 0 until renderer.pageCount) {
+                for (index in 0 until renderer.pageCount) {
                     renderer.openPage(index).use { page ->
-                        val targetWidth=dimensions.first*2
-                        val targetHeight=dimensions.second*2
-                        val scale=minOf(targetWidth.toFloat()/page.width,targetHeight.toFloat()/page.height)
-                        val bitmapWidth=(page.width*scale).toInt().coerceAtLeast(1)
-                        val bitmapHeight=(page.height*scale).toInt().coerceAtLeast(1)
-                        val bitmap=Bitmap.createBitmap(bitmapWidth,bitmapHeight,Bitmap.Config.ARGB_8888)
-                        page.render(bitmap,null,null,PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-                        val info=PdfDocument.PageInfo.Builder(dimensions.first,dimensions.second,index+1).create()
-                        val outputPage=normalized.startPage(info)
+                        val targetWidth = dimensions.first * 2
+                        val targetHeight = dimensions.second * 2
+                        val scale = minOf(targetWidth.toFloat() / page.width, targetHeight.toFloat() / page.height)
+                        val bitmapWidth = (page.width * scale).toInt().coerceAtLeast(1)
+                        val bitmapHeight = (page.height * scale).toInt().coerceAtLeast(1)
+                        val bitmap = Bitmap.createBitmap(bitmapWidth, bitmapHeight, Bitmap.Config.ARGB_8888)
+                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                        val info = PdfDocument.PageInfo.Builder(dimensions.first, dimensions.second, index + 1).create()
+                        val outputPage = normalized.startPage(info)
                         outputPage.canvas.drawColor(android.graphics.Color.WHITE)
-                        val fit=minOf(dimensions.first.toFloat()/bitmap.width,dimensions.second.toFloat()/bitmap.height)
-                        val drawWidth=bitmap.width*fit
-                        val drawHeight=bitmap.height*fit
-                        val destination=RectF((dimensions.first-drawWidth)/2f,(dimensions.second-drawHeight)/2f,
-                            (dimensions.first+drawWidth)/2f,(dimensions.second+drawHeight)/2f)
-                        outputPage.canvas.drawBitmap(bitmap,null,destination,Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                        val fit = minOf(dimensions.first.toFloat() / bitmap.width, dimensions.second.toFloat() / bitmap.height)
+                        val drawWidth = bitmap.width * fit
+                        val drawHeight = bitmap.height * fit
+                        val destination = RectF(
+                            (dimensions.first - drawWidth) / 2f,
+                            (dimensions.second - drawHeight) / 2f,
+                            (dimensions.first + drawWidth) / 2f,
+                            (dimensions.second + drawHeight) / 2f
+                        )
+                        outputPage.canvas.drawBitmap(
+                            bitmap, null, destination,
+                            Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                        )
                         normalized.finishPage(outputPage)
                         bitmap.recycle()
                     }
                 }
                 normalized.writeTo(output)
             }
-        } catch(error:Exception) {
+        } catch (error: Exception) {
             resizedPdf.delete()
             throw error
         } finally {
@@ -450,38 +523,19 @@ class MainActivity : ComponentActivity() {
             renderer.close()
             pfd.close()
         }
-        val relativePath="Documents/ProjectDocV2/${clean(s.project)}/${clean(s.lot)}/${clean(s.region)}/${clean(s.division)}/${clean(s.project)}_${clean(s.schoolId)}_${clean(s.schoolName)}/SCANNED DOCUMENTS"
-        val values=ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME,name)
-            put(MediaStore.MediaColumns.MIME_TYPE,"application/pdf")
-            if(android.os.Build.VERSION.SDK_INT>=android.os.Build.VERSION_CODES.Q) {
-                put(MediaStore.MediaColumns.RELATIVE_PATH,relativePath)
-                put(MediaStore.MediaColumns.IS_PENDING,1)
-            }
-        }
-        val collection=if(android.os.Build.VERSION.SDK_INT>=android.os.Build.VERSION_CODES.Q)
-            MediaStore.Downloads.EXTERNAL_CONTENT_URI else MediaStore.Files.getContentUri("external")
-        val dest=contentResolver.insert(collection,values) ?: error("Cannot create scanned PDF")
+
         try {
-            resizedPdf.inputStream().use { input -> contentResolver.openOutputStream(dest).use { output ->
-                if(output==null) error("Cannot save scanned PDF")
-                input.copyTo(output)
-            } }
-            resizedPdf.delete()
-            val size=contentResolver.openFileDescriptor(dest,"r")?.use { it.statSize } ?: -1L
-            if(size>9_900_000) error("Scanned PDF exceeds the 9.9 MB limit. Reduce page count or rescan at a lower size.")
-            if(android.os.Build.VERSION.SDK_INT>=android.os.Build.VERSION_CODES.Q) {
-                values.clear(); values.put(MediaStore.MediaColumns.IS_PENDING,0)
-                contentResolver.update(dest,values,null,null)
+            if (resizedPdf.length() > 9_900_000) {
+                error("Scanned PDF exceeds the 9.9 MB limit. Reduce page count or rescan at a lower size.")
             }
-        } catch(error:Exception) {
-            contentResolver.delete(dest,null,null)
-            throw error
+            val localUri = writeLocalSchoolFile(name, "application/pdf", s, resizedPdf)
+            if (category != "Others") removePending(s, category)
+            addPending(s, category, name, "application/pdf", localUri)
+            scheduleDriveSync()
+            return name
+        } finally {
+            resizedPdf.delete()
         }
-        if(category!="Others") removePending(s,category)
-        addPending(s,category,name,"application/pdf",dest.toString())
-        scheduleDriveSync()
-        return name
     }
 
     private fun mountProjectDocWebView() {
