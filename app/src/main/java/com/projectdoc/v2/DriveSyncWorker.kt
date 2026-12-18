@@ -108,11 +108,13 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                     var folderPath = item.optString("drive_folder_path")
                     val taskName = item.optString("task")
                     val submissionKey = item.optString("submission_key").ifBlank {
-                        val identity = if (taskName.equals("Others", true)) {
-                            "${item.optLong("school_catalog_id")}:Others:${item.optString("file_name")}:${item.optLong("created_at")}"
+                        // Match MainActivity.addPending so a recapture queued while this
+                        // worker is running shares the exact same task identity.
+                        if (taskName.equals("Others", true)) {
+                            val identity = "${item.optLong("school_catalog_id")}:Others:${item.optString("file_name")}:${item.optLong("created_at")}"
+                            java.security.MessageDigest.getInstance("SHA-256").digest(identity.toByteArray())
+                                .joinToString("") { byte -> "%02x".format(byte) }
                         } else "${item.optLong("school_catalog_id")}:${taskName.lowercase()}"
-                        java.security.MessageDigest.getInstance("SHA-256").digest(identity.toByteArray())
-                            .joinToString("") { byte -> "%02x".format(byte) }
                     }
                     item.put("submission_key", submissionKey)
 
