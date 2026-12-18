@@ -164,12 +164,15 @@ object SupabaseApi {
     }
 
     suspend fun adminFiles(token: String): List<AdminFile> {
-        val path="/rest/v1/submissions?select=id,category,file_name,mime_type,drive_web_url,review_status,submitted_at,profiles!submissions_uploaded_by_fkey(display_name,username),assignments(school_catalog(project_name,lot_name,region,division,school_id,school_name))&deleted_at=is.null&drive_file_id=not.is.null&order=submitted_at.desc&limit=300"
+        // Resolve evidence to the school_catalog row directly. Do not depend on the
+        // original assignment embed: submissions belong to the school/task even when
+        // the assignment is later reassigned to another personnel account.
+        val path="/rest/v1/submissions?select=id,school_catalog_id,assignment_type,category,file_name,mime_type,drive_web_url,review_status,submitted_at,profiles!submissions_uploaded_by_fkey(display_name,username),school_catalog(project_name,lot_name,region,division,school_id,school_name)&deleted_at=is.null&drive_file_id=not.is.null&order=submitted_at.desc&limit=1000"
         val rows=JSONArray(execute(request(path,token)))
         return buildList {
             for(i in 0 until rows.length()) {
                 val row=rows.getJSONObject(i)
-                val school=row.optJSONObject("assignments")?.optJSONObject("school_catalog") ?: JSONObject()
+                val school=row.optJSONObject("school_catalog") ?: JSONObject()
                 val uploader=row.optJSONObject("profiles") ?: JSONObject()
                 add(AdminFile(row.optString("id"),row.optString("category"),row.optString("file_name"),row.optString("mime_type"),
                     row.optString("drive_web_url"),row.optString("review_status"),row.optString("submitted_at"),
