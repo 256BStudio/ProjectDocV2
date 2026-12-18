@@ -1238,19 +1238,58 @@ private fun ProjectDocApp(
     }
 
     if(introVisible) IntroScreen() else if(profile==null) LoginScreen(username,{username=it},password,{password=it},message,busy) {
-        if(username.isBlank()||password.isBlank()) message="Enter your username and password."
-        else { busy=true; scope.launch {
-            runCatching { SupabaseApi.login(username,password) }.onSuccess { result ->
-                profile=result.profile; token=result.accessToken
-                prefs.edit().putString("profile",SupabaseApi.profileJson(result.profile)).putString("access_token",result.accessToken).putString("refresh_token",result.refreshToken).apply()
-                message="Signed in."
-            }.onFailure { message=it.message ?: "Sign in failed." }
-            busy=false
-        } }
+        if (busy) return@LoginScreen
+        if(username.isBlank() || password.isBlank()) {
+            message = "Enter your username and password."
+        } else {
+            busy = true
+            message = "Signing in..."
+            scope.launch {
+                try {
+                    val result = SupabaseApi.login(username, password)
+                    profile = result.profile
+                    token = result.accessToken
+                    refreshToken = result.refreshToken
+                    prefs.edit()
+                        .putString("profile", SupabaseApi.profileJson(result.profile))
+                        .putString("access_token", result.accessToken)
+                        .putString("refresh_token", result.refreshToken)
+                        .apply()
+                    password = ""
+                    message = "Signed in."
+                } catch (error: Exception) {
+                    message = error.message ?: "Sign in failed."
+                } finally {
+                    busy = false
+                }
+            }
+        }
     } else if(profile!!.role=="admin") AdminPanel(profile!!,token,online,tab,{tab=it},notice,{notice=it},scope) {
-        prefs.edit().remove("profile").remove("access_token").remove("refresh_token").remove("cached_assignments").apply(); profile=null; token=""; assignments=emptyList()
+        prefs.edit().remove("profile").remove("access_token").remove("refresh_token").remove("cached_assignments").apply()
+        profile = null
+        token = ""
+        refreshToken = ""
+        username = ""
+        password = ""
+        busy = false
+        message = "Sign in using the account issued by your Project DOC administrator."
+        assignments = emptyList()
+        selectedSchool = null
+        tab = "Overview"
     } else PersonnelPanel(profile!!,assignments,online,pending,pendingJson,uploadedFileCount,driveAccount,onConnectDrive,tab,{tab=it},selectedSchool,{selectedSchool=it;tab="Work"},
-        onSignOut={prefs.edit().remove("profile").remove("access_token").remove("refresh_token").remove("cached_assignments").apply();profile=null;token="";assignments=emptyList()},
+        onSignOut={
+            prefs.edit().remove("profile").remove("access_token").remove("refresh_token").remove("cached_assignments").apply()
+            profile = null
+            token = ""
+            refreshToken = ""
+            username = ""
+            password = ""
+            busy = false
+            message = "Sign in using the account issued by your Project DOC administrator."
+            assignments = emptyList()
+            selectedSchool = null
+            tab = "Overview"
+        },
         onCamera=onCamera,onGallery=onGallery,onScanner=onScanner,savePhoto=savePhoto,saveImage=saveImage,savePdf=savePdf,removeSubmission={ school,task -> val removed=removeSubmission(school,task); if(removed) done=done-"${school.schoolCatalogId}:$task"; pending=JSONArray(prefs.getString("pending_files","[]")).length(); removed },
         isDone={ school,task -> "${school.schoolCatalogId}:$task" in done },
         submissionState={ school,task ->
