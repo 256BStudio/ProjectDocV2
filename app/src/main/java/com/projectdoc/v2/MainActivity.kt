@@ -120,6 +120,7 @@ class MainActivity : ComponentActivity() {
                 pendingLocalAction = null
                 continueAction?.invoke()
             }.onFailure { error ->
+                pendingLocalAction = null
                 Log.e("ProjectDocStorage", "Unable to grant ProjectDocV2 folder access", error)
                 android.widget.Toast.makeText(
                     this,
@@ -127,6 +128,13 @@ class MainActivity : ComponentActivity() {
                     android.widget.Toast.LENGTH_LONG
                 ).show()
             }
+        } else {
+            pendingLocalAction = null
+            android.widget.Toast.makeText(
+                this,
+                "Folder selection cancelled. No file was saved.",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
