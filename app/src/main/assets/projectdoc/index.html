@@ -547,15 +547,17 @@
     function getCounts(s) {
       const pDone = Object.values(s.photoTasks).filter(t => t.status === 'Submitted').length;
       const pTotal = Object.keys(s.photoTasks).length;
-      const sDone = Object.values(s.scanTasks).filter(t => t.status === 'Submitted').length + (s.othersFiles.length > 0 ? 1 : 0);
-      const sTotal = Object.keys(s.scanTasks).length + 1;
-      return { pDone, pTotal, sDone, sTotal };
+      const sRequiredDone = Object.values(s.scanTasks).filter(t => t.status === 'Submitted').length;
+      const sTotal = Object.keys(s.scanTasks).length; // Exactly four required evidence documents.
+      const optionalOtherCount = Array.isArray(s.othersFiles) ? s.othersFiles.length : 0;
+      const sDone = sRequiredDone + optionalOtherCount; // Optional evidence increases the count, not the requirement.
+      return { pDone, pTotal, sDone, sRequiredDone, sTotal, optionalOtherCount };
     }
     function isComplete(s, role) {
       const c = getCounts(s);
       if (role === 'coverage') return c.pDone === c.pTotal;
-      if (role === 'scanner') return c.sDone === c.sTotal;
-      return c.pDone === c.pTotal && c.sDone === c.sTotal;
+      if (role === 'scanner') return c.sRequiredDone === c.sTotal;
+      return c.pDone === c.pTotal && c.sRequiredDone === c.sTotal;
     }
     function countAllFiles() {
       let total = 0;
@@ -589,7 +591,7 @@
         let done = c.pDone, total = c.pTotal;
         if (state.role === 'scanner') { done = c.sDone; total = c.sTotal; }
         if (state.role === 'field') { done = c.pDone + c.sDone; total = c.pTotal + c.sTotal; }
-        const pct = Math.round((done / total) * 100);
+        const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
         wrap.innerHTML = `
           <div class="app-header">
             <div class="header-row">
@@ -926,7 +928,7 @@
             if (state.role === 'field') { done = c.pDone + c.sDone; total = c.pTotal + c.sTotal; }
             return `<div class="curved-box">
               <div class="item-title">(${s.id}) ${s.name}</div>
-              <div class="badge ${done===total?'badge-green':'badge-amber'}" style="margin:6px 0;">${done} of ${total} Evidence Ready</div>
+              <div class="badge ${isComplete(s,state.role)?'badge-green':'badge-amber'}" style="margin:6px 0;">${done} of ${total} Evidence Ready</div>
               <div class="item-sub">${s.project} - ${s.lot}</div>
               <div class="item-sub">Region: ${s.region} • Division: ${s.division}</div>
               <button class="btn btn-primary" style="margin-top:10px;" onclick="state.selectedSchoolId='${s.id}'; switchTab('work');">${cta}</button>
