@@ -95,6 +95,7 @@ class MainActivity : ComponentActivity() {
     private var resumeCounter by mutableIntStateOf(0)
     private var driveAccount by mutableStateOf("")
     private var localTreeUri: Uri? = null
+    private var pendingLocalAction: (() -> Unit)? = null
     private val localFolderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
             runCatching {
@@ -115,6 +116,9 @@ class MainActivity : ComponentActivity() {
                     "Phone folder access saved. Project DOC files will be stored in one school folder.",
                     android.widget.Toast.LENGTH_LONG
                 ).show()
+                val continueAction = pendingLocalAction
+                pendingLocalAction = null
+                continueAction?.invoke()
             }.onFailure { error ->
                 Log.e("ProjectDocStorage", "Unable to grant ProjectDocV2 folder access", error)
                 android.widget.Toast.makeText(
@@ -124,6 +128,22 @@ class MainActivity : ComponentActivity() {
                 ).show()
             }
         }
+    }
+
+    private fun requestProjectDocFolder(onGranted: () -> Unit) {
+        val saved = localTreeUri ?: prefs.getString("local_tree_uri", null)?.let(Uri::parse)
+        if (saved != null && runCatching { DocumentFile.fromTreeUri(this, saved) }.getOrNull() != null) {
+            localTreeUri = saved
+            onGranted()
+            return
+        }
+        pendingLocalAction = onGranted
+        android.widget.Toast.makeText(
+            this,
+            "Choose Phone storage (or its ProjectDocV2 folder) once. Project DOC will create the Project, Lot, Region, Division and School folders inside it.",
+            android.widget.Toast.LENGTH_LONG
+        ).show()
+        localFolderPicker.launch(null)
     }
 
     private lateinit var projectDocWebView: WebView
@@ -251,38 +271,45 @@ class MainActivity : ComponentActivity() {
         webAssignments = readCachedAssignments()
         restoreCachedWebSnapshot()
         driveAccount = prefs.getString("drive_account", "").orEmpty()
+        localTreeUri = prefs.getString("local_tree_uri", null)?.let(Uri::parse)
 
         val launchCamera: (((String) -> Unit, (Uri) -> Unit) -> Unit) = { onPhoto, onGallery ->
-            photoResult = onPhoto
-            photoGalleryResult = onGallery
-            camera.launch(Intent(this@MainActivity, PhotoCaptureActivity::class.java))
+            requestProjectDocFolder {
+                photoResult = onPhoto
+                photoGalleryResult = onGallery
+                camera.launch(Intent(this@MainActivity, PhotoCaptureActivity::class.java))
+            }
         }
         val launchGallery: (((Uri) -> Unit) -> Unit) = { callback ->
-            galleryResult = callback
-            gallery.launch("image/*")
+            requestProjectDocFolder {
+                galleryResult = callback
+                gallery.launch("image/*")
+            }
         }
         val launchScanner: ((String, Int, String, (Uri) -> Unit) -> Unit) = { mode, pageLimit, paperSize, callback ->
-            pdfResult = callback
-            if (mode.equals("Manual", true)) {
-                manualScanner.launch(Intent(this@MainActivity, ManualDocumentCaptureActivity::class.java)
-                    .putExtra("page_limit", pageLimit.coerceIn(1, 100))
-                    .putExtra("paper_size", paperSize))
-            } else {
-                val options = GmsDocumentScannerOptions.Builder()
-                    .setGalleryImportAllowed(true)
-                    .setPageLimit(pageLimit.coerceIn(1, 100))
-                    .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
-                    .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
-                    .build()
-                GmsDocumentScanning.getClient(options).getStartScanIntent(this@MainActivity)
-                    .addOnSuccessListener { scanner.launch(IntentSenderRequest.Builder(it).build()) }
-                    .addOnFailureListener { error ->
-                        android.widget.Toast.makeText(
-                            this@MainActivity,
-                            "Scanner could not start: ${error.localizedMessage ?: "Please try again."}",
-                            android.widget.Toast.LENGTH_LONG
-                        ).show()
-                    }
+            requestProjectDocFolder {
+                pdfResult = callback
+                if (mode.equals("Manual", true)) {
+                    manualScanner.launch(Intent(this@MainActivity, ManualDocumentCaptureActivity::class.java)
+                        .putExtra("page_limit", pageLimit.coerceIn(1, 100))
+                        .putExtra("paper_size", paperSize))
+                } else {
+                    val options = GmsDocumentScannerOptions.Builder()
+                        .setGalleryImportAllowed(true)
+                        .setPageLimit(pageLimit.coerceIn(1, 100))
+                        .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
+                        .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+                        .build()
+                    GmsDocumentScanning.getClient(options).getStartScanIntent(this@MainActivity)
+                        .addOnSuccessListener { scanner.launch(IntentSenderRequest.Builder(it).build()) }
+                        .addOnFailureListener { error ->
+                            android.widget.Toast.makeText(
+                                this@MainActivity,
+                                "Scanner could not start: ${error.localizedMessage ?: "Please try again."}",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
+                        }
+                }
             }
         }
         setContent {
