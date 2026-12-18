@@ -32,6 +32,7 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         try {
+            normalizeTaskQueues()
             val queue = synchronized(ProjectDocQueueLock.lock) { JSONArray(prefs.getString("pending_files", "[]")) }
             val deletes = synchronized(ProjectDocQueueLock.lock) { JSONArray(prefs.getString("delete_queue", "[]")) }
             val snapshotUris=(0 until queue.length()).map { queue.getJSONObject(it).optString("local_uri") }.toSet()
@@ -114,7 +115,7 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                             val identity = "${item.optLong("school_catalog_id")}:Others:${item.optString("file_name")}:${item.optLong("created_at")}"
                             java.security.MessageDigest.getInstance("SHA-256").digest(identity.toByteArray())
                                 .joinToString("") { byte -> "%02x".format(byte) }
-                        } else "${item.optLong("school_catalog_id")}:${taskName.lowercase()}"
+                        } else "${item.optLong("school_catalog_id")}:${item.optString("project").lowercase()}:${item.optString("lot").lowercase()}:${taskName.lowercase()}"
                     }
                     item.put("submission_key", submissionKey)
 
@@ -236,6 +237,106 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
             Log.e("ProjectDocDrive", "Drive synchronization failed while obtaining authorization or syncing files", error)
             Result.retry()
         }
+    }
+
+    /**
+     * Collapse legacy duplicate uploads into one record per school + project + lot + task.
+     * "Others" is explicitly multi-file and is never grouped. If the newest record is
+     * pending, reuse one prior Drive file ID and queue every extra remote copy for deletion.
+     */
+    private fun normalizeTaskQueues() = synchronized(ProjectDocQueueLock.lock) {
+        val pendingOld = JSONArray(prefs.getString("pending_files", "[]"))
+        val completedOld = JSONArray(prefs.getString("completed_files", "[]"))
+        val deleteOld = JSONArray(prefs.getString("delete_queue", "[]"))
+        val pendingKeep = JSONArray()
+        val completedKeep = JSONArray()
+        val grouped = linkedMapOf<String, MutableList<Pair<Boolean, JSONObject>>>()
+
+        fun taskKey(row: JSONObject): String? {
+            val task = row.optString("task")
+            if (task.isBlank() || task.equals("Others", true)) return null
+            val school = row.optLong("school_catalog_id")
+            if (school <= 0L) return null
+            return listOf(
+                school.toString(),
+                row.optString("project").lowercase(),
+                row.optString("lot").lowercase(),
+                task.lowercase()
+            ).joinToString("|")
+        }
+
+        for (i in 0 until pendingOld.length()) {
+            val row = pendingOld.optJSONObject(i) ?: continue
+            val key = taskKey(row)
+            if (key == null) pendingKeep.put(row)
+            else grouped.getOrPut(key) { mutableListOf() }.add(true to row)
+        }
+        for (i in 0 until completedOld.length()) {
+            val row = completedOld.optJSONObject(i) ?: continue
+            val key = taskKey(row)
+            if (key == null) completedKeep.put(row)
+            else grouped.getOrPut(key) { mutableListOf() }.add(false to row)
+        }
+
+        val retainedDriveIds = mutableSetOf<String>()
+        val duplicateDeletes = linkedMapOf<String, JSONObject>()
+        for ((_, records) in grouped) {
+            val chosenPair = records.maxByOrNull { it.second.optLong("created_at") } ?: continue
+            val chosen = chosenPair.second
+            val remote = if (chosen.optString("drive_file_id").isNotBlank()) chosen
+                else records.map { it.second }
+                    .filter { it.optString("drive_file_id").isNotBlank() }
+                    .maxByOrNull { it.optLong("created_at") }
+            val keepId = remote?.optString("drive_file_id").orEmpty()
+            if (keepId.isNotBlank()) retainedDriveIds += keepId
+
+            records.map { it.second }.forEach { row ->
+                val driveId = row.optString("drive_file_id")
+                if (driveId.isNotBlank() && driveId != keepId) {
+                    val submissionId = row.optString("submission_id")
+                    val deleteKey = "$driveId|$submissionId"
+                    duplicateDeletes.putIfAbsent(
+                        deleteKey,
+                        JSONObject().put("drive_file_id", driveId).put("submission_id", submissionId)
+                    )
+                }
+            }
+
+            val output = JSONObject(chosen.toString())
+            if (remote != null) {
+                listOf("submission_id", "drive_file_id", "drive_web_url", "drive_folder_id", "drive_folder_path")
+                    .forEach { field ->
+                        val value = remote.optString(field)
+                        if (value.isNotBlank()) output.put(field, value)
+                    }
+            }
+            if (output.optString("submission_key").isBlank()) {
+                output.put(
+                    "submission_key",
+                    "${output.optLong("school_catalog_id")}:${output.optString("project").lowercase()}:${output.optString("lot").lowercase()}:${output.optString("task").lowercase()}"
+                )
+            }
+            if (chosenPair.first) pendingKeep.put(output) else completedKeep.put(output)
+        }
+
+        val deletesKeep = JSONArray()
+        val seenDeleteKeys = mutableSetOf<String>()
+        for (i in 0 until deleteOld.length()) {
+            val row = deleteOld.optJSONObject(i) ?: continue
+            val driveId = row.optString("drive_file_id")
+            if (driveId.isBlank() || driveId in retainedDriveIds) continue
+            val key = "$driveId|${row.optString("submission_id")}"
+            if (seenDeleteKeys.add(key)) deletesKeep.put(row)
+        }
+        duplicateDeletes.forEach { (key, row) ->
+            if (seenDeleteKeys.add(key) && row.optString("drive_file_id") !in retainedDriveIds) deletesKeep.put(row)
+        }
+
+        prefs.edit()
+            .putString("pending_files", pendingKeep.toString())
+            .putString("completed_files", completedKeep.toString())
+            .putString("delete_queue", deletesKeep.toString())
+            .commit()
     }
 
     private fun refreshSupabaseToken(current: String): String {
