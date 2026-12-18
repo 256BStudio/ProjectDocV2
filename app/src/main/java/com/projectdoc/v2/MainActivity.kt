@@ -219,7 +219,25 @@ class MainActivity : ComponentActivity() {
                 }
             }
             RESULT_CANCELED -> {
-                android.widget.Toast.makeText(this, "Google Drive sign-in was cancelled.", android.widget.Toast.LENGTH_SHORT).show()
+                val signInError = runCatching {
+                    GoogleSignIn.getSignedInAccountFromIntent(result.data).exception
+                }.getOrNull()
+                val apiError = signInError as? ApiException
+                val statusCode = apiError?.statusCode
+                val statusMessage = apiError?.status?.statusMessage.orEmpty()
+                Log.e(
+                    "ProjectDocDrive",
+                    "Google sign-in returned RESULT_CANCELED; statusCode=$statusCode; statusMessage=$statusMessage; intentDataPresent=${result.data != null}",
+                    signInError
+                )
+                val userMessage = when (statusCode) {
+                    12501 -> "Google sign-in was cancelled (12501)."
+                    10 -> "Google sign-in configuration error (10: DEVELOPER_ERROR). Verify the OAuth client configuration."
+                    12500 -> "Google sign-in failed (12500). Check OAuth consent and Google Play Services."
+                    7 -> "Google sign-in network error (7). Check your internet connection."
+                    else -> "Google sign-in did not complete" + (statusCode?.let { " (code $it)" } ?: "") + ". Please send the ProjectDocDrive log details."
+                }
+                android.widget.Toast.makeText(this, userMessage, android.widget.Toast.LENGTH_LONG).show()
             }
             else -> {
                 Log.e("ProjectDocDrive", "Unexpected sign-in result: ${result.resultCode}")
