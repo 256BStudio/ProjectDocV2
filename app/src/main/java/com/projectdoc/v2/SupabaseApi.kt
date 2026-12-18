@@ -142,7 +142,7 @@ object SupabaseApi {
                 add(RemoteSubmission(row.optString("id"),row.optString("assignment_id"),row.optLong("school_catalog_id"),
                     row.optString("assignment_type"),row.optString("category"),row.optString("file_name"),row.optString("mime_type"),row.optString("drive_file_id"),
                     row.optString("drive_web_url"),row.optString("drive_folder_id"),row.optString("drive_folder_path"),
-                    row.optString("local_uri"),row.optString("deleted_at")))
+                    row.optString("local_uri"),if (row.isNull("deleted_at")) "" else row.optString("deleted_at")))
             }
         }
     }
