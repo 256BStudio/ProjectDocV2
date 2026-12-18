@@ -472,6 +472,9 @@
           </div>
         </div>
       </div>
+      <div class="curved-box" style="padding:10px;">
+        <button type="button" class="btn btn-primary" style="width:100%;min-height:48px;" onclick="window.switchTab('schools')">🏫 View Assigned Schools</button>
+      </div>
       <div class="curved-box">
         <div class="box-header">
           <div><div class="box-title">Offline Upload Queue</div><div class="box-sub">${totalQ} File(s) Waiting</div></div>
