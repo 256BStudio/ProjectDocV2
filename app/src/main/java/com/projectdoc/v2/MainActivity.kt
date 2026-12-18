@@ -520,6 +520,8 @@ class MainActivity : ComponentActivity() {
 
         fun sameTask(row: JSONObject) =
             row.optLong("school_catalog_id") == s.schoolCatalogId &&
+                row.optString("project").equals(s.project, true) &&
+                row.optString("lot").equals(s.lot, true) &&
                 row.optString("task").equals(t, true)
 
         fun deleteLocal(raw: String) {
@@ -593,7 +595,7 @@ class MainActivity : ComponentActivity() {
         val previousKey = keepRemote?.optString("submission_key").orEmpty()
         val submissionKey = previousKey.ifBlank {
             if (multipleAllowed) java.util.UUID.randomUUID().toString()
-            else "${s.schoolCatalogId}:${t.lowercase()}"
+            else "${s.schoolCatalogId}:${s.project.lowercase()}:${s.lot.lowercase()}:${t.lowercase()}"
         }
         newRow.put("submission_key", submissionKey)
         pendingKept.put(newRow)
