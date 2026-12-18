@@ -503,11 +503,9 @@ class MainActivity : ComponentActivity() {
 
         webProfile = SupabaseApi.parseProfile(prefs.getString("profile", "").orEmpty())
         lastWebSyncAt = webProfile?.id?.let { prefs.getLong("last_web_sync_at_$it", 0L) } ?: 0L
-        webSyncStatus = when {
-            webProfile == null -> "idle"
-            networkAvailable() -> "refreshing"
-            else -> "offline"
-        }
+        webSyncStatus = webProfile?.id?.let { profileId ->
+            prefs.getString("last_web_sync_status_$profileId", "idle").orEmpty().ifBlank { "idle" }
+        } ?: "idle"
         webToken = prefs.getString("access_token", "").orEmpty()
         webRefreshToken = prefs.getString("refresh_token", "").orEmpty()
         webAssignments = readCachedAssignments()
@@ -981,15 +979,13 @@ class MainActivity : ComponentActivity() {
                 return
             }
             if (!networkAvailable()) {
-                webSyncStatus = "offline"
+                // Preserve the last completed sync result; cached work stays available.
                 webAssignments = readCachedAssignments()
                 pushWebSnapshot(persist = false)
                 return
             }
 
-            webSyncStatus = "refreshing"
-            // This snapshot activates the startup gate for a cached online session.
-            pushWebSnapshot(persist = false)
+            // Refresh in the background without blocking or replacing the active panel.
 
             try {
                 if (webRefreshToken.isNotBlank()) {
@@ -1076,18 +1072,20 @@ class MainActivity : ComponentActivity() {
 
                 if (allDatasetsLoaded) {
                     lastWebSyncAt = System.currentTimeMillis()
-                    prefs.edit().putLong("last_web_sync_at_${profile.id}", lastWebSyncAt).apply()
                     webSyncStatus = "synced"
+                    prefs.edit().putLong("last_web_sync_at_${profile.id}", lastWebSyncAt)
+                        .putString("last_web_sync_status_${profile.id}", webSyncStatus).apply()
                 } else {
                     webSyncStatus = "error"
+                    prefs.edit().putString("last_web_sync_status_${profile.id}", webSyncStatus).apply()
                 }
                 pushWebSnapshot(persist = true)
             } catch (error: Exception) {
                 webAssignments = readCachedAssignments()
                 webSyncStatus = "error"
+                prefs.edit().putString("last_web_sync_status_${profile.id}", webSyncStatus).apply()
+                Log.e("ProjectDocRefresh", "Background data refresh failed for ${profile.username}", error)
                 pushWebSnapshot(persist = false)
-                webMessage("Latest records could not be refreshed. Showing the last saved records. " +
-                    (error.message ?: "Server unavailable."))
             }
         } finally {
             webRefreshActive = false
@@ -1200,7 +1198,7 @@ class MainActivity : ComponentActivity() {
             val remotePersonnel = if (!isAdmin) webRemoteSubmissions.filter { row ->
                 row.schoolCatalogId == catalogId &&
                     (row.assignmentType.isBlank() || row.assignmentType.trim().equals(expectedType, true) || isFieldAccount) &&
-                    row.deletedAt.isBlank() && row.driveFileId.isNotBlank() &&
+                    row.deletedAt.isBlank() && row.fileName.isNotBlank() &&
                     taskMatches(row.task, task)
             } else emptyList()
             val names = mutableListOf<String>()
@@ -1283,6 +1281,34 @@ class MainActivity : ComponentActivity() {
                     .put("project", file.project).put("lot", file.lot).put("schoolId", file.schoolId)
                     .put("schoolName", file.schoolName).put("region", file.region).put("division", file.division)
                     .put("uploader", file.uploader))
+            }
+        } else {
+            val seenEvidence = mutableSetOf<String>()
+            fun addPersonnelEvidence(id: String, catalogId: Long, category: String, fileName: String,
+                                     mimeType: String, driveUrl: String) {
+                if (fileName.isBlank()) return
+                val assignment = webAssignments.firstOrNull { it.schoolCatalogId == catalogId }
+                val identity = id.ifBlank { "$catalogId|$category|$fileName" }
+                if (!seenEvidence.add(identity)) return
+                filesJson.put(JSONObject().put("id", id).put("category", category)
+                    .put("fileName", fileName).put("mimeType", mimeType).put("driveUrl", driveUrl)
+                    .put("reviewStatus", "Submitted").put("submittedAt", "")
+                    .put("project", assignment?.project.orEmpty()).put("lot", assignment?.lot.orEmpty())
+                    .put("schoolId", assignment?.schoolId.orEmpty()).put("schoolName", assignment?.schoolName.orEmpty())
+                    .put("region", assignment?.region.orEmpty()).put("division", assignment?.division.orEmpty())
+                    .put("uploader", currentProfile?.displayName?.ifBlank { currentProfile.username }.orEmpty()))
+            }
+            // Rebuild the evidence list from saved records while offline.
+            for (i in 0 until completedRows.length()) {
+                val row = completedRows.optJSONObject(i) ?: continue
+                addPersonnelEvidence(row.optString("submission_id"), row.optLong("school_catalog_id"),
+                    row.optString("task"), row.optString("file_name"), row.optString("mime_type"),
+                    row.optString("drive_web_url"))
+            }
+            // Live Supabase rows remain the latest source when online.
+            webRemoteSubmissions.forEach { row ->
+                if (row.deletedAt.isBlank()) addPersonnelEvidence(row.id, row.schoolCatalogId, row.task,
+                    row.fileName, row.mimeType, row.driveUrl)
             }
         }
 
@@ -1370,13 +1396,19 @@ class MainActivity : ComponentActivity() {
                     val result = SupabaseApi.login(username, password)
                     webProfile = result.profile
                     lastWebSyncAt = prefs.getLong("last_web_sync_at_${result.profile.id}", 0L)
+                    webSyncStatus = prefs.getString("last_web_sync_status_${result.profile.id}", "idle")
+                        .orEmpty().ifBlank { "idle" }
                     webToken = result.accessToken
                     webRefreshToken = result.refreshToken
                     prefs.edit().putString("profile", SupabaseApi.profileJson(result.profile))
                         .putString("access_token", result.accessToken).putString("refresh_token", result.refreshToken)
                         .apply()
-                    refreshWebData()
+                    // Open the workspace immediately. Cached assignments remain usable
+                    // while fresh assignments and evidence are loaded in the background.
+                    webAssignments = readCachedAssignments()
+                    pushWebSnapshot(persist = false)
                     webMessage("Signed in as ${result.profile.displayName}.")
+                    lifecycleScope.launch { refreshWebData() }
                 } catch (error: Exception) {
                     val quoted = JSONObject.quote(error.message ?: "Sign in failed.")
                     runOnUiThread {
