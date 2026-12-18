@@ -3,6 +3,37 @@
   const Native = window.ProjectDocNative;
   if (!Native) return;
   let introSeenTimerScheduled = false;
+  let syncRequested = false;
+
+  function showDriveSyncOverlay(message) {
+    let style = document.getElementById("projectdoc-sync-style");
+    if (!style) {
+      style = document.createElement("style");
+      style.id = "projectdoc-sync-style";
+      style.textContent = `
+        #projectdoc-sync-overlay{position:fixed;inset:0;z-index:100000;display:grid;place-items:center;
+          padding:24px;background:rgba(7,25,54,.78);backdrop-filter:blur(5px);}
+        #projectdoc-sync-overlay .sync-card{width:min(320px,100%);background:#fff;border:1px solid #CBD5E1;
+          border-radius:22px;padding:25px 22px;text-align:center;box-shadow:0 18px 50px rgba(0,0,0,.28);}
+        #projectdoc-sync-overlay .sync-spinner{width:48px;height:48px;border:4px solid #DBE6F8;
+          border-top-color:#143B75;border-radius:50%;margin:0 auto 16px;animation:pd-sync-spin .8s linear infinite;}
+        #projectdoc-sync-overlay .sync-title{font-size:16px;font-weight:800;color:#071936;margin-bottom:6px;}
+        #projectdoc-sync-overlay .sync-message{font-size:12px;line-height:1.5;color:#52627A;}
+        @keyframes pd-sync-spin{to{transform:rotate(360deg)}}
+      `;
+      document.head.appendChild(style);
+    }
+    let overlay = document.getElementById("projectdoc-sync-overlay");
+    if (!overlay) {
+      overlay = document.createElement("div");
+      overlay.id = "projectdoc-sync-overlay";
+      document.body.appendChild(overlay);
+    }
+    overlay.innerHTML = `<div class="sync-card" role="status" aria-live="polite">
+      <div class="sync-spinner"></div><div class="sync-title">Syncing to Google Drive</div>
+      <div class="sync-message">${esc(message || "Uploading your files. Please keep Project DOC open and do not tap Sync again.")}</div>
+    </div>`;
+  }
 
   const taskNames = {
     DR: "Delivery Receipt (DR)",
@@ -77,6 +108,18 @@
       showToast(message || "Login failed.");
     },
     onNotice: message => showToast(message || ""),
+    onSyncState: (running, succeeded, message) => {
+      if (!syncRequested) return;
+      if (running) {
+        showDriveSyncOverlay(message || "Uploading your files. Please do not close Project DOC.");
+        return;
+      }
+      syncRequested = false;
+      state.syncBusy = false;
+      document.getElementById("projectdoc-sync-overlay")?.remove();
+      renderContent();
+      showToast(message || (succeeded ? "Drive sync completed." : "Drive sync did not complete. Try again."));
+    },
     onCatalog: (column, raw) => {
       const data = parse(raw);
       const key = ({ project_name:"projects", lot_name:"lots", region:"regions", division:"divisions" })[column];
@@ -128,8 +171,20 @@
     if (state.role === "admin" && tab === "accounts") Native.refresh();
   };
   window.syncNow = function () {
+    if (syncRequested) return;
+    if (!state.isOnline) {
+      showToast("Offline: files are safely saved on this phone and will sync when connected.");
+      return;
+    }
+    if (!state.driveConnected) {
+      showToast("Connect Google Drive before syncing.");
+      return;
+    }
+    syncRequested = true;
+    state.syncBusy = true;
+    renderContent();
+    showDriveSyncOverlay("Uploading your queued files. Please keep Project DOC open to prevent duplicate submissions.");
     Native.syncNow();
-    showToast(state.isOnline ? "Drive sync requested." : "Saved locally. Sync will resume when online.");
   };
 
   window.createAccount = function () {
@@ -418,7 +473,7 @@
       <div class="curved-box">
         <div class="box-header">
           <div><div class="box-title">Offline Upload Queue</div><div class="box-sub">${totalQ} File(s) Waiting</div></div>
-          <button class="btn btn-primary btn-sm" style="width:auto;" ${!state.isOnline||totalQ===0?'disabled':''} onclick="syncNow()">Sync Now</button>
+          <button class="btn btn-primary btn-sm" style="width:auto;" ${!state.isOnline||totalQ===0||syncRequested?'disabled':''} onclick="syncNow()">${syncRequested?'Uploading…':'Sync Now'}</button>
         </div>
         <div class="list-stack">
           ${state.offlineQueue.length ? state.offlineQueue.map(q=>`
