@@ -35,6 +35,7 @@ import androidx.work.WorkManager
 import androidx.activity.ComponentActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.documentfile.provider.DocumentFile
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
@@ -93,6 +94,38 @@ class MainActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("projectdoc_v2", Context.MODE_PRIVATE) }
     private var resumeCounter by mutableIntStateOf(0)
     private var driveAccount by mutableStateOf("")
+    private var localTreeUri: Uri? = null
+    private val localFolderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            runCatching {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+                localTreeUri = uri
+                prefs.edit().putString("local_tree_uri", uri.toString()).apply()
+                val selected = DocumentFile.fromTreeUri(this, uri)
+                    ?: error("The selected phone folder is not available.")
+                if (!selected.name.equals("ProjectDocV2", true)) {
+                    selected.findFile("ProjectDocV2") ?: selected.createDirectory("ProjectDocV2")
+                        ?: error("Cannot create the ProjectDocV2 folder in the selected location.")
+                }
+                android.widget.Toast.makeText(
+                    this,
+                    "Phone folder access saved. Project DOC files will be stored in one school folder.",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            }.onFailure { error ->
+                Log.e("ProjectDocStorage", "Unable to grant ProjectDocV2 folder access", error)
+                android.widget.Toast.makeText(
+                    this,
+                    "Folder access failed: ${error.localizedMessage ?: "Please choose the ProjectDocV2 folder again."}",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
     private lateinit var projectDocWebView: WebView
     private var webReady = false
     private var webProfile: DocProfile? = null
@@ -369,56 +402,53 @@ class MainActivity : ComponentActivity() {
         removed
     }
 
-    // Shared public phone storage path for both JPG and PDF files.
-    // No task/category subfolders are created beneath a school folder.
+    // Persisted Storage Access Framework tree. The user selects Phone/ProjectDocV2
+    // once; JPG and PDF files then share the same Project > Lot > Region > Division > School path.
     private fun schoolFolderRelativePath(s: SchoolAssignment): String =
-        "ProjectDocV2/${clean(s.project)}/${clean(s.lot)}/${clean(s.region)}/${clean(s.division)}/${clean(s.project)}_${clean(s.schoolId)}_${clean(s.schoolName)}"
+        "${clean(s.project)}/${clean(s.lot)}/${clean(s.region)}/${clean(s.division)}/${clean(s.project)}_${clean(s.schoolId)}_${clean(s.schoolName)}"
+
+    private fun projectDocTree(): DocumentFile {
+        val uri = localTreeUri ?: prefs.getString("local_tree_uri", null)?.let(Uri::parse)
+            ?: error("Choose the phone's ProjectDocV2 folder before saving files.")
+        val selected = DocumentFile.fromTreeUri(this, uri)
+            ?: error("The saved ProjectDocV2 phone folder is no longer available.")
+        if (selected.name.equals("ProjectDocV2", true)) return selected
+        return selected.findFile("ProjectDocV2")?.takeIf { it.isDirectory }
+            ?: selected.createDirectory("ProjectDocV2")
+            ?: error("Cannot create the ProjectDocV2 folder in the selected phone location.")
+    }
+
+    private fun schoolFolder(s: SchoolAssignment): DocumentFile {
+        return schoolFolderRelativePath(s).split("/").fold(projectDocTree()) { parent, name ->
+            parent.findFile(name)?.takeIf { it.isDirectory }
+                ?: parent.createDirectory(name)
+                ?: error("Cannot create school directory: $name")
+        }
+    }
 
     private fun writeLocalSchoolFile(name: String, mime: String, school: SchoolAssignment, source: File): String {
         if (!source.exists()) error("The file to save is missing.")
         if (source.length() > 9_900_000) error("File exceeds the 9.9 MB limit.")
-        val relativePath = schoolFolderRelativePath(school)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-                put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
-                put(MediaStore.MediaColumns.IS_PENDING, 1)
-            }
-            val collection = MediaStore.Files.getContentUri("external")
-            val destination = contentResolver.insert(collection, values)
-                ?: error("Android could not create the ProjectDocV2 school file.")
-            try {
-                source.inputStream().use { input ->
-                    contentResolver.openOutputStream(destination, "w").use { output ->
-                        if (output == null) error("Android could not open the school file for writing.")
-                        input.copyTo(output)
-                        output.flush()
-                    }
+        val folder = schoolFolder(school)
+        folder.findFile(name)?.delete()
+        val destination = folder.createFile(mime, name)
+            ?: error("Cannot create $name in the ProjectDocV2 school folder.")
+        try {
+            source.inputStream().use { input ->
+                contentResolver.openOutputStream(destination.uri, "w").use { output ->
+                    if (output == null) error("Cannot open $name for writing.")
+                    input.copyTo(output)
+                    output.flush()
                 }
-                val size = contentResolver.openFileDescriptor(destination, "r")?.use { it.statSize } ?: source.length()
-                if (size > 9_900_000) error("File exceeds the 9.9 MB limit.")
-                values.clear()
-                values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-                contentResolver.update(destination, values, null, null)
-                return destination.toString()
-            } catch (error: Exception) {
-                contentResolver.delete(destination, null, null)
-                throw error
             }
-        }
-
-        // Scoped-storage fallback for older Android versions. The app-specific
-        // external directory remains writable and the queued file is still syncable.
-        val folder = File(getExternalFilesDir(null), relativePath)
-        if (!folder.exists() && !folder.mkdirs()) error("Cannot create the ProjectDocV2 school folder.")
-        val destination = File(folder, name)
-        source.copyTo(destination, overwrite = true)
-        if (destination.length() > 9_900_000) {
+            val size = contentResolver.openFileDescriptor(destination.uri, "r")?.use { it.statSize }
+                ?: source.length()
+            if (size > 9_900_000) error("File exceeds the 9.9 MB limit.")
+            return destination.uri.toString()
+        } catch (error: Exception) {
             destination.delete()
-            error("File exceeds the 9.9 MB limit.")
+            throw error
         }
-        return destination.absolutePath
     }
 
     private fun storePhoto(path: String, s: SchoolAssignment, t: String): String {
