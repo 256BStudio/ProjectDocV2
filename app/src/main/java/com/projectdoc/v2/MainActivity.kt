@@ -502,7 +502,7 @@ class MainActivity : ComponentActivity() {
         window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
 
         webProfile = SupabaseApi.parseProfile(prefs.getString("profile", "").orEmpty())
-        lastWebSyncAt = prefs.getLong("last_web_sync_at", 0L)
+        lastWebSyncAt = webProfile?.id?.let { prefs.getLong("last_web_sync_at_$it", 0L) } ?: 0L
         webSyncStatus = when {
             webProfile == null -> "idle"
             networkAvailable() -> "refreshing"
@@ -1076,7 +1076,7 @@ class MainActivity : ComponentActivity() {
 
                 if (allDatasetsLoaded) {
                     lastWebSyncAt = System.currentTimeMillis()
-                    prefs.edit().putLong("last_web_sync_at", lastWebSyncAt).apply()
+                    prefs.edit().putLong("last_web_sync_at_${profile.id}", lastWebSyncAt).apply()
                     webSyncStatus = "synced"
                 } else {
                     webSyncStatus = "error"
@@ -1358,7 +1358,7 @@ class MainActivity : ComponentActivity() {
                         .put("driveConnected", prefs.getString("drive_account", "").orEmpty().isNotBlank())
                         .put("introPlayed", prefs.getBoolean("intro_seen", false))
                         .put("dataSyncStatus", webSyncStatus)
-                        .put("lastSyncedAt", prefs.getLong("last_web_sync_at", lastWebSyncAt)).toString()
+                        .put("lastSyncedAt", webProfile?.id?.let { prefs.getLong("last_web_sync_at_$it", lastWebSyncAt) } ?: lastWebSyncAt).toString()
                 }.getOrElse { buildWebSnapshot().toString() }
             }
             return buildWebSnapshot().toString()
@@ -1369,6 +1369,7 @@ class MainActivity : ComponentActivity() {
                 try {
                     val result = SupabaseApi.login(username, password)
                     webProfile = result.profile
+                    lastWebSyncAt = prefs.getLong("last_web_sync_at_${result.profile.id}", 0L)
                     webToken = result.accessToken
                     webRefreshToken = result.refreshToken
                     prefs.edit().putString("profile", SupabaseApi.profileJson(result.profile))
@@ -1388,6 +1389,7 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface fun signOut() {
             webProfile = null
             webSyncStatus = "idle"
+            lastWebSyncAt = 0L
             webToken = ""
             webRefreshToken = ""
             webAssignments = emptyList()
