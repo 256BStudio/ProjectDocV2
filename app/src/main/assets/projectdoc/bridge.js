@@ -18,6 +18,43 @@
     catch (_) { return {}; }
   };
   const accessName = role => ({ admin:"Admin", coverage:"Coverage", scanner:"Scanner", field:"Field" }[role] || role || "Field");
+  const asObject = value => value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  const asList = value => Array.isArray(value) ? value.filter(item => item && typeof item === "object") : [];
+  function normalizeSchool(value) {
+    const s = asObject(value);
+    const photo = asObject(s.photoTasks);
+    const scan = asObject(s.scanTasks);
+    Object.keys(photo).forEach(k => { photo[k] = asObject(photo[k]); });
+    Object.keys(scan).forEach(k => { scan[k] = asObject(scan[k]); });
+    return {
+      ...s,
+      id: String(s.id ?? s.schoolId ?? ""),
+      catalogId: s.catalogId ?? s.schoolCatalogId ?? s.id ?? "",
+      name: String(s.name ?? s.schoolName ?? "Unnamed School"),
+      project: String(s.project ?? s.projectName ?? ""),
+      lot: String(s.lot ?? s.lotName ?? ""),
+      region: String(s.region ?? ""),
+      division: String(s.division ?? ""),
+      photoTasks: photo,
+      scanTasks: scan,
+      othersFiles: Array.isArray(s.othersFiles) ? s.othersFiles.filter(x => x && typeof x === "object") : []
+    };
+  }
+  function normalizeAccount(value) {
+    const a = asObject(value);
+    return { ...a, id:String(a.id ?? ""), name:String(a.name ?? a.displayName ?? a.username ?? "Personnel"),
+      username:String(a.username ?? ""), role:String(a.role ?? "field").toLowerCase(),
+      access:String(a.access ?? accessName(a.role)), active:a.active !== false,
+      assignedProjects:Array.isArray(a.assignedProjects) ? a.assignedProjects : [] };
+  }
+  function normalizeFile(value) {
+    const f = asObject(value);
+    return { ...f, id:String(f.id ?? ""), schoolId:String(f.schoolId ?? f.school_id ?? ""),
+      schoolName:String(f.schoolName ?? f.school_name ?? ""), project:String(f.project ?? ""),
+      lot:String(f.lot ?? ""), fileName:String(f.fileName ?? f.file_name ?? f.name ?? ""),
+      category:String(f.category ?? f.task ?? "Evidence"), mimeType:String(f.mimeType ?? f.mime_type ?? ""),
+      driveUrl:String(f.driveUrl ?? f.drive_url ?? f.webViewLink ?? "") };
+  }
 
   function applySnapshot(raw) {
     const data = parse(raw);
@@ -39,13 +76,15 @@
     state.lastSyncedAt = Number(data.lastSyncedAt || 0);
     state.role = profile ? String(profile.role || "").toLowerCase() : null;
     state.user = profile ? { name: profile.displayName || profile.username || "User" } : null;
-    state.accounts = Array.isArray(data.accounts) ? data.accounts : [];
-    state.schools = Array.isArray(data.schools) ? data.schools : [];
-    state.files = Array.isArray(data.files) ? data.files : [];
-    state.offlineQueue = Array.isArray(data.offlineQueue) ? data.offlineQueue : [];
-    state.activeAssignments = Array.isArray(data.activeAssignments) ? data.activeAssignments : [];
-    state.metrics = data.metrics || {};
-    state.catalog = data.catalog || state.catalog || { projects:[], lots:[], regions:[], divisions:[] };
+    state.accounts = asList(data.accounts).map(normalizeAccount);
+    state.schools = asList(data.schools).map(normalizeSchool).filter(s => s.id);
+    state.files = asList(data.files).map(normalizeFile).filter(f => f.fileName || f.driveUrl);
+    state.offlineQueue = asList(data.offlineQueue).map(q => ({ ...q, files:Number(q.files || 0),
+      schoolId:String(q.schoolId ?? q.school_id ?? ""), name:String(q.name ?? q.schoolName ?? "School"),
+      project:String(q.project ?? "") }));
+    state.activeAssignments = asList(data.activeAssignments);
+    state.metrics = asObject(data.metrics);
+    state.catalog = asObject(data.catalog || state.catalog || { projects:[], lots:[], regions:[], divisions:[] });
     state.pendingCount = Number(data.pendingCount || 0);
     if (profile) {
       if (!state.selectedSchoolId || !state.schools.some(s => String(s.id) === String(state.selectedSchoolId))) {
