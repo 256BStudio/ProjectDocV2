@@ -452,7 +452,7 @@
   function inAppPreviewUrl(raw) {
     const url = String(raw || "");
     if (!url) return "";
-    const fileId = url.match(/drive\\.google\\.com\\/file\\/d\\/([^/?#]+)/i)?.[1] ||
+    const fileId = url.match(/drive\.google\.com\/file\/d\/([^/?#]+)/i)?.[1] ||
       url.match(/[?&]id=([^&#]+)/i)?.[1];
     return fileId ? "https://drive.google.com/file/d/" + encodeURIComponent(fileId) + "/preview" : url;
   }
