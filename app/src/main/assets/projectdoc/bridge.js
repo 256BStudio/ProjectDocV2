@@ -5,6 +5,35 @@
   let introSeenTimerScheduled = false;
   let syncRequested = false;
 
+  function showInitialDataRefreshOverlay() {
+    let style = document.getElementById("projectdoc-data-refresh-style");
+    if (!style) {
+      style = document.createElement("style");
+      style.id = "projectdoc-data-refresh-style";
+      style.textContent = `
+        #projectdoc-data-refresh-overlay{position:fixed;inset:0;z-index:99999;display:grid;place-items:center;
+          padding:24px;background:rgba(7,25,54,.82);backdrop-filter:blur(6px);}
+        #projectdoc-data-refresh-overlay .sync-card{width:min(330px,100%);background:#fff;border:1px solid #CBD5E1;
+          border-radius:22px;padding:25px 22px;text-align:center;box-shadow:0 18px 50px rgba(0,0,0,.28);}
+        #projectdoc-data-refresh-overlay .sync-spinner{width:48px;height:48px;border:4px solid #DBE6F8;
+          border-top-color:#143B75;border-radius:50%;margin:0 auto 16px;animation:pd-sync-spin .8s linear infinite;}
+        #projectdoc-data-refresh-overlay .sync-title{font-size:16px;font-weight:800;color:#071936;margin-bottom:6px;}
+        #projectdoc-data-refresh-overlay .sync-message{font-size:12px;line-height:1.5;color:#52627A;}
+      `;
+      document.head.appendChild(style);
+    }
+    let overlay = document.getElementById("projectdoc-data-refresh-overlay");
+    if (!overlay) {
+      overlay = document.createElement("div");
+      overlay.id = "projectdoc-data-refresh-overlay";
+      document.body.appendChild(overlay);
+    }
+    overlay.innerHTML = `<div class="sync-card" role="status" aria-live="polite">
+      <div class="sync-spinner"></div><div class="sync-title">Refreshing Latest Records</div>
+      <div class="sync-message">Project DOC is checking your latest assignments, school records, and submissions before opening the workspace.</div>
+    </div>`;
+  }
+
   function showDriveSyncOverlay(message) {
     let style = document.getElementById("projectdoc-sync-style");
     if (!style) {
@@ -65,6 +94,8 @@
     }
     state.isOnline = !!data.isOnline;
     state.driveConnected = !!data.driveConnected;
+    state.dataSyncStatus = String(data.dataSyncStatus || 'idle').toLowerCase();
+    state.lastSyncedAt = Number(data.lastSyncedAt || 0);
     state.role = profile ? String(profile.role || "").toLowerCase() : null;
     state.user = profile ? { name: profile.displayName || profile.username || "User" } : null;
     state.accounts = Array.isArray(data.accounts) ? data.accounts : [];
@@ -81,11 +112,14 @@
       }
       document.getElementById("login-screen").style.display = "none";
       document.getElementById("main-app").classList.add("active");
+      if (state.isOnline && state.dataSyncStatus === "refreshing") showInitialDataRefreshOverlay();
+      else document.getElementById("projectdoc-data-refresh-overlay")?.remove();
       if (!state.tab) state.tab = "overview";
       render();
     } else {
       state.role = null;
       state.user = null;
+      document.getElementById("projectdoc-data-refresh-overlay")?.remove();
       document.getElementById("main-app").classList.remove("active");
       document.getElementById("login-screen").style.display = "flex";
       const loginButton = document.querySelector("#login-screen .btn-primary");
