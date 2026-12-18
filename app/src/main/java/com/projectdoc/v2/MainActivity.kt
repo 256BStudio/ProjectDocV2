@@ -1110,30 +1110,51 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface fun capturePhoto(catalogId: String, task: String) {
             val schoolId = catalogId.toLongOrNull() ?: return
-            val assignment = webAssignments.firstOrNull { it.schoolCatalogId == schoolId && it.type.equals("coverage", true) }
-            if (assignment == null) { webMessage("No Photo Coverage assignment is available for this school."); return }
-            photoResult = { path ->
-                lifecycleScope.launch {
-                    runCatching { storePhoto(path, assignment, task) }
-                        .onSuccess { refreshWebData(); webMessage("Saved locally: $it") }
-                        .onFailure { webMessage(it.message ?: "Could not save photo.") }
+            val assignment = webAssignments.firstOrNull {
+                it.schoolCatalogId == schoolId && it.type.equals("coverage", true)
+            }
+            if (assignment == null) {
+                webMessage("No Photo Coverage assignment is available for this school.")
+                return
+            }
+            runOnUiThread {
+                requestProjectDocFolder {
+                    photoResult = { path ->
+                        lifecycleScope.launch {
+                            runCatching { storePhoto(path, assignment, task) }
+                                .onSuccess { refreshWebData(); webMessage("Saved locally: $it") }
+                                .onFailure { webMessage(it.message ?: "Could not save photo.") }
+                        }
+                    }
+                    photoGalleryResult = { uri ->
+                        lifecycleScope.launch {
+                            runCatching { storeGallery(uri, assignment, task) }
+                                .onSuccess { refreshWebData(); webMessage("Gallery photo saved locally: $it") }
+                                .onFailure { webMessage(it.message ?: "Could not save selected image.") }
+                        }
+                    }
+                    camera.launch(Intent(this@MainActivity, PhotoCaptureActivity::class.java))
                 }
             }
-            photoGalleryResult = { uri ->
-                lifecycleScope.launch {
-                    runCatching { storeGallery(uri, assignment, task) }
-                        .onSuccess { refreshWebData(); webMessage("Gallery photo saved locally: $it") }
-                        .onFailure { webMessage(it.message ?: "Could not save selected image.") }
-                }
-            }
-            runOnUiThread { camera.launch(Intent(this@MainActivity, PhotoCaptureActivity::class.java)) }
         }
 
-        @JavascriptInterface fun captureScanner(catalogId: String, taskKey: String, mode: String, pageLimit: Int,
-                                                  paperSize: String, otherTag: String, customName: String) {
+        @JavascriptInterface fun captureScanner(
+            catalogId: String,
+            taskKey: String,
+            mode: String,
+            pageLimit: Int,
+            paperSize: String,
+            otherTag: String,
+            customName: String
+        ) {
             val schoolId = catalogId.toLongOrNull() ?: return
-            val assignment = webAssignments.firstOrNull { it.schoolCatalogId == schoolId && it.type.equals("scanner", true) }
-            if (assignment == null) { webMessage("No Scanner assignment is available for this school."); return }
+            val assignment = webAssignments.firstOrNull {
+                it.schoolCatalogId == schoolId && it.type.equals("scanner", true)
+            }
+            if (assignment == null) {
+                webMessage("No Scanner assignment is available for this school.")
+                return
+            }
             val category = when (taskKey.uppercase()) {
                 "DR" -> "Delivery Receipt (DR)"
                 "IAR" -> "Inspection and Acceptance Report (IAR)"
@@ -1142,25 +1163,38 @@ class MainActivity : ComponentActivity() {
                 "OTHERS" -> "Others|${if (otherTag == "Custom") customName.ifBlank { "Custom" } else otherTag}"
                 else -> taskKey
             }
-            pdfResult = { uri ->
-                lifecycleScope.launch {
-                    runCatching { storePdf(uri, assignment, category, paperSize) }
-                        .onSuccess { refreshWebData(); webMessage("Scanned PDF saved locally: $it") }
-                        .onFailure { webMessage(it.message ?: "Could not save scanned PDF.") }
-                }
-            }
+
             runOnUiThread {
-                if (mode.equals("Manual", true)) {
-                    manualScanner.launch(Intent(this@MainActivity, ManualDocumentCaptureActivity::class.java)
-                        .putExtra("page_limit", pageLimit.coerceIn(1, 100)).putExtra("paper_size", paperSize))
-                } else {
-                    val options = GmsDocumentScannerOptions.Builder().setGalleryImportAllowed(true)
-                        .setPageLimit(pageLimit.coerceIn(1, 100))
-                        .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
-                        .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL).build()
-                    GmsDocumentScanning.getClient(options).getStartScanIntent(this@MainActivity)
-                        .addOnSuccessListener { scanner.launch(IntentSenderRequest.Builder(it).build()) }
-                        .addOnFailureListener { error -> webMessage("Scanner could not start: ${error.localizedMessage ?: "Please try again."}") }
+                requestProjectDocFolder {
+                    pdfResult = { uri ->
+                        lifecycleScope.launch {
+                            runCatching { storePdf(uri, assignment, category, paperSize) }
+                                .onSuccess { refreshWebData(); webMessage("Scanned PDF saved locally: $it") }
+                                .onFailure { webMessage(it.message ?: "Could not save scanned PDF.") }
+                        }
+                    }
+                    if (mode.equals("Manual", true)) {
+                        manualScanner.launch(
+                            Intent(this@MainActivity, ManualDocumentCaptureActivity::class.java)
+                                .putExtra("page_limit", pageLimit.coerceIn(1, 100))
+                                .putExtra("paper_size", paperSize)
+                        )
+                    } else {
+                        val options = GmsDocumentScannerOptions.Builder()
+                            .setGalleryImportAllowed(true)
+                            .setPageLimit(pageLimit.coerceIn(1, 100))
+                            .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
+                            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+                            .build()
+                        GmsDocumentScanning.getClient(options)
+                            .getStartScanIntent(this@MainActivity)
+                            .addOnSuccessListener {
+                                scanner.launch(IntentSenderRequest.Builder(it).build())
+                            }
+                            .addOnFailureListener { error ->
+                                webMessage("Scanner could not start: ${error.localizedMessage ?: "Please try again."}")
+                            }
+                    }
                 }
             }
         }
