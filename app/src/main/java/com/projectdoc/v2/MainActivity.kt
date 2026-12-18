@@ -433,7 +433,7 @@ class MainActivity : ComponentActivity() {
     private fun scheduleDriveSync() {
         val constraints=Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
         val request=OneTimeWorkRequestBuilder<DriveSyncWorker>().setConstraints(constraints).build()
-        WorkManager.getInstance(this).enqueueUniqueWork("projectdoc-drive-sync",ExistingWorkPolicy.APPEND_OR_REPLACE,request)
+        WorkManager.getInstance(this).enqueueUniqueWork("projectdoc-drive-sync",ExistingWorkPolicy.KEEP,request)
     }
     private val scanner = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         if (result.resultCode == RESULT_OK) {
@@ -456,13 +456,26 @@ class MainActivity : ComponentActivity() {
         driveAccount = prefs.getString("drive_account", "").orEmpty()
         WorkManager.getInstance(this).getWorkInfosForUniqueWorkLiveData("projectdoc-drive-sync").observe(this) { workInfos ->
             resumeCounter++
-            val finished = workInfos.any {
-                it.state == androidx.work.WorkInfo.State.SUCCEEDED ||
-                    it.state == androidx.work.WorkInfo.State.FAILED ||
-                    it.state == androidx.work.WorkInfo.State.CANCELLED
+            val active = workInfos.any {
+                it.state == androidx.work.WorkInfo.State.ENQUEUED ||
+                    it.state == androidx.work.WorkInfo.State.RUNNING ||
+                    it.state == androidx.work.WorkInfo.State.BLOCKED
             }
-            if (finished && webReady && webProfile != null) {
-                lifecycleScope.launch { refreshWebData() }
+            if (active) {
+                publishDriveSyncState(true, false, "Uploading files to Google Drive…")
+            } else {
+                when (workInfos.lastOrNull()?.state) {
+                    androidx.work.WorkInfo.State.SUCCEEDED ->
+                        publishDriveSyncState(false, true, "All queued files were uploaded to Google Drive.")
+                    androidx.work.WorkInfo.State.FAILED ->
+                        publishDriveSyncState(false, false, "Sync did not finish. Reconnect Google Drive or try again.")
+                    androidx.work.WorkInfo.State.CANCELLED ->
+                        publishDriveSyncState(false, false, "Sync was cancelled. Your local files are still saved.")
+                    else -> Unit
+                }
+                if (workInfos.isNotEmpty() && webReady && webProfile != null) {
+                    lifecycleScope.launch { refreshWebData() }
+                }
             }
         }
 
@@ -496,11 +509,100 @@ class MainActivity : ComponentActivity() {
     private fun clean(s:String)=s.trim().replace(Regex("[^A-Za-z0-9 ._-]"),"").replace(Regex("\\s+")," ")
     private fun fileBase(s:SchoolAssignment,t:String):String { val category=when(t) { "Delivery Receipt (DR)"->"DR"; "Inspection and Acceptance Report (IAR)"->"IAR"; "Inventory Transfer Report (ITR)"->"ITR"; "Certificate of Complete Delivery (CCD)"->"CCD"; "Package/Item"->"Package Item"; else->t }; return "${clean(category)} ${clean(s.project)}_${clean(s.schoolId)}_${clean(s.schoolName)}" }
     private fun addPending(s:SchoolAssignment,t:String,name:String,mime:String,uri:String) = synchronized(ProjectDocQueueLock.lock) {
-        val a=JSONArray(prefs.getString("pending_files","[]"))
-        a.put(JSONObject().put("assignment_id",s.id).put("uploaded_by",SupabaseApi.parseProfile(prefs.getString("profile","").orEmpty())?.id.orEmpty())
-            .put("school_catalog_id",s.schoolCatalogId).put("school_id",s.schoolId).put("school_name",s.schoolName)
-            .put("project",s.project).put("lot",s.lot).put("region",s.region).put("division",s.division).put("task",t).put("file_name",name).put("mime_type",mime).put("local_uri",uri).put("created_at",System.currentTimeMillis()))
-        prefs.edit().putString("pending_files",a.toString()).commit()
+        val pendingOld = JSONArray(prefs.getString("pending_files","[]"))
+        val completedOld = JSONArray(prefs.getString("completed_files","[]"))
+        val deleteQueueOld = JSONArray(prefs.getString("delete_queue","[]"))
+        val multipleAllowed = t.equals("Others", true)
+        val matchingRows = mutableListOf<JSONObject>()
+        val pendingKept = JSONArray()
+        val completedKept = JSONArray()
+        val deleteQueue = JSONArray()
+
+        fun sameTask(row: JSONObject) =
+            row.optLong("school_catalog_id") == s.schoolCatalogId &&
+                row.optString("task").equals(t, true)
+
+        fun deleteLocal(raw: String) {
+            if (raw.isBlank() || raw == uri) return
+            runCatching {
+                if (raw.startsWith("content://")) contentResolver.delete(Uri.parse(raw), null, null)
+                else File(raw).delete()
+            }
+        }
+
+        if (!multipleAllowed) {
+            for (i in 0 until pendingOld.length()) {
+                val row = pendingOld.optJSONObject(i) ?: continue
+                if (sameTask(row)) matchingRows += row else pendingKept.put(row)
+            }
+            for (i in 0 until completedOld.length()) {
+                val row = completedOld.optJSONObject(i) ?: continue
+                if (sameTask(row)) matchingRows += row else completedKept.put(row)
+            }
+        } else {
+            for (i in 0 until pendingOld.length()) pendingOld.optJSONObject(i)?.let(pendingKept::put)
+            for (i in 0 until completedOld.length()) completedOld.optJSONObject(i)?.let(completedKept::put)
+        }
+
+        // Reuse the existing Drive file for a recapture. Extra historical copies for
+        // this task are queued for cleanup, so the task remains one file in Drive.
+        val keepRemote = if (multipleAllowed) null else
+            matchingRows.firstOrNull { it.optString("drive_file_id").isNotBlank() }
+                ?: matchingRows.firstOrNull { it.optString("submission_id").isNotBlank() }
+        val keepDriveId = keepRemote?.optString("drive_file_id").orEmpty()
+
+        matchingRows.forEach { old ->
+            deleteLocal(old.optString("local_uri"))
+            val oldDriveId = old.optString("drive_file_id")
+            if (oldDriveId.isNotBlank() && oldDriveId != keepDriveId) {
+                val oldSubmissionId = old.optString("submission_id")
+                val alreadyQueued = (0 until deleteQueueOld.length()).any { i ->
+                    deleteQueueOld.optJSONObject(i)?.optString("drive_file_id") == oldDriveId
+                } || (0 until deleteQueue.length()).any { i ->
+                    deleteQueue.optJSONObject(i)?.optString("drive_file_id") == oldDriveId
+                }
+                if (!alreadyQueued) {
+                    deleteQueue.put(JSONObject().put("drive_file_id", oldDriveId)
+                        .put("submission_id", oldSubmissionId))
+                }
+            }
+        }
+
+        // If an older build queued deletion during a recapture, cancel that deletion
+        // for the one Drive ID being retained and overwritten.
+        for (i in 0 until deleteQueueOld.length()) {
+            val row = deleteQueueOld.optJSONObject(i) ?: continue
+            if (keepDriveId.isNotBlank() && row.optString("drive_file_id") == keepDriveId) continue
+            deleteQueue.put(row)
+        }
+
+        val newRow = JSONObject()
+            .put("assignment_id", s.id)
+            .put("uploaded_by", SupabaseApi.parseProfile(prefs.getString("profile","").orEmpty())?.id.orEmpty())
+            .put("school_catalog_id", s.schoolCatalogId)
+            .put("school_id", s.schoolId).put("school_name", s.schoolName)
+            .put("project", s.project).put("lot", s.lot)
+            .put("region", s.region).put("division", s.division)
+            .put("task", t).put("file_name", name).put("mime_type", mime)
+            .put("local_uri", uri).put("created_at", System.currentTimeMillis())
+
+        if (keepRemote != null) {
+            listOf("submission_id","drive_file_id","drive_web_url","drive_folder_id","drive_folder_path")
+                .forEach { key -> keepRemote.optString(key).takeIf(String::isNotBlank)?.let { newRow.put(key, it) } }
+        }
+        val previousKey = keepRemote?.optString("submission_key").orEmpty()
+        val submissionKey = previousKey.ifBlank {
+            if (multipleAllowed) java.util.UUID.randomUUID().toString()
+            else "${s.schoolCatalogId}:${t.lowercase()}"
+        }
+        newRow.put("submission_key", submissionKey)
+        pendingKept.put(newRow)
+
+        prefs.edit()
+            .putString("pending_files", pendingKept.toString())
+            .putString("completed_files", completedKept.toString())
+            .putString("delete_queue", deleteQueue.toString())
+            .commit()
     }
     private fun removePending(s:SchoolAssignment,task:String):Boolean = synchronized(ProjectDocQueueLock.lock) {
         val pendingOld=JSONArray(prefs.getString("pending_files","[]"))
@@ -643,7 +745,6 @@ class MainActivity : ComponentActivity() {
         val name = fileBase(s, t) + ".jpg"
         val localUri = writeLocalSchoolFile(name, "image/jpeg", s, source)
         source.delete()
-        removePending(s, t)
         addPending(s, t, name, "image/jpeg", localUri)
         scheduleDriveSync()
         return name
@@ -666,7 +767,6 @@ class MainActivity : ComponentActivity() {
             } while (compressedFile.length() > 9_900_000 && quality >= 64)
             if (compressedFile.length() > 9_900_000) error("Photo exceeds the 9.9 MB limit.")
             val localUri = writeLocalSchoolFile(name, "image/jpeg", s, compressedFile)
-            removePending(s, t)
             addPending(s, t, name, "image/jpeg", localUri)
             scheduleDriveSync()
             return name
@@ -743,7 +843,6 @@ class MainActivity : ComponentActivity() {
                 error("Scanned PDF exceeds the 9.9 MB limit. Reduce page count or rescan at a lower size.")
             }
             val localUri = writeLocalSchoolFile(name, "application/pdf", s, resizedPdf)
-            if (category != "Others") removePending(s, category)
             addPending(s, category, name, "application/pdf", localUri)
             scheduleDriveSync()
             return name
@@ -907,6 +1006,17 @@ class MainActivity : ComponentActivity() {
             webAssignments = readCachedAssignments()
             pushWebSnapshot(persist = false)
             webMessage("Using saved offline data. " + (error.message ?: "Server unavailable."))
+        }
+    }
+
+    private fun publishDriveSyncState(running: Boolean, succeeded: Boolean, message: String) {
+        val quoted = JSONObject.quote(message)
+        runOnUiThread {
+            if (webReady && ::projectDocWebView.isInitialized) {
+                projectDocWebView.evaluateJavascript(
+                    "window.ProjectDoc && window.ProjectDoc.onSyncState($running,$succeeded,$quoted)", null
+                )
+            }
         }
     }
 
@@ -1282,9 +1392,20 @@ class MainActivity : ComponentActivity() {
         }
 
         @JavascriptInterface fun syncNow() {
-            if (!networkAvailable()) { webMessage("Offline: files remain safely stored on this phone."); return }
+            if (!networkAvailable()) {
+                publishDriveSyncState(false, false, "Offline: files are safely stored on this phone and will sync when connected.")
+                return
+            }
+            val queued = synchronized(ProjectDocQueueLock.lock) {
+                JSONArray(prefs.getString("pending_files", "[]")).length() +
+                    JSONArray(prefs.getString("delete_queue", "[]")).length()
+            }
+            if (queued == 0) {
+                publishDriveSyncState(false, true, "Everything is already synced.")
+                return
+            }
+            publishDriveSyncState(true, false, "Uploading files to Google Drive…")
             scheduleDriveSync()
-            webMessage("Drive sync queued.")
         }
 
         @JavascriptInterface fun openFile(url: String) {
