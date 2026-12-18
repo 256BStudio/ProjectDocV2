@@ -25,8 +25,9 @@ import android.util.Log
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import androidx.lifecycle.lifecycleScope
-import com.google.android.gms.auth.api.signin.GoogleSignIn
-import com.google.android.gms.auth.api.signin.GoogleSignInOptions
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.AuthorizationResult
+import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.Scope
 import androidx.work.Constraints
@@ -79,8 +80,10 @@ import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -188,80 +191,151 @@ class MainActivity : ComponentActivity() {
             android.widget.Toast.makeText(this, "Scan cancelled. No file was submitted.", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
-    private val driveSignIn = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        when (result.resultCode) {
-            RESULT_OK -> {
-                try {
-                    val account = GoogleSignIn.getSignedInAccountFromIntent(result.data)
-                        .getResult(ApiException::class.java)
-                    val email = account.email.orEmpty()
-                    if (email.isBlank()) error("Google did not return an account email.")
-                    driveAccount = email
-                    prefs.edit().putString("drive_account", email).apply()
-                    try {
-                        scheduleDriveSync()
-                    } catch (syncError: Exception) {
-                        Log.e("ProjectDocDrive", "Drive connected but sync could not be queued", syncError)
-                        android.widget.Toast.makeText(
-                            this,
-                            "Google Drive connected. Automatic sync could not start yet.",
-                            android.widget.Toast.LENGTH_LONG
-                        ).show()
-                    }
-                    android.widget.Toast.makeText(this, "Google Drive connected: $email", android.widget.Toast.LENGTH_SHORT).show()
-                } catch (error: Exception) {
-                    Log.e("ProjectDocDrive", "Google Drive sign-in result failed", error)
-                    android.widget.Toast.makeText(
-                        this,
-                        "Google sign-in failed (${(error as? ApiException)?.statusCode ?: error.localizedMessage ?: "Unknown error"}). Check the Android OAuth client, package name and SHA-1.",
-                        android.widget.Toast.LENGTH_LONG
-                    ).show()
-                }
-            }
-            RESULT_CANCELED -> {
-                val signInError = runCatching {
-                    GoogleSignIn.getSignedInAccountFromIntent(result.data).exception
-                }.getOrNull()
-                val apiError = signInError as? ApiException
-                val statusCode = apiError?.statusCode
-                val statusMessage = apiError?.status?.statusMessage.orEmpty()
-                Log.e(
-                    "ProjectDocDrive",
-                    "Google sign-in returned RESULT_CANCELED; statusCode=$statusCode; statusMessage=$statusMessage; intentDataPresent=${result.data != null}",
-                    signInError
-                )
-                val userMessage = when (statusCode) {
-                    12501 -> "Google sign-in was cancelled (12501)."
-                    10 -> "Google sign-in configuration error (10: DEVELOPER_ERROR). Verify the OAuth client configuration."
-                    12500 -> "Google sign-in failed (12500). Check OAuth consent and Google Play Services."
-                    7 -> "Google sign-in network error (7). Check your internet connection."
-                    else -> "Google sign-in did not complete" + (statusCode?.let { " (code $it)" } ?: "") + ". Please send the ProjectDocDrive log details."
-                }
-                android.widget.Toast.makeText(this, userMessage, android.widget.Toast.LENGTH_LONG).show()
-            }
-            else -> {
-                Log.e("ProjectDocDrive", "Unexpected sign-in result: ${result.resultCode}")
+    private val driveAuthorization = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == RESULT_OK) {
+            try {
+                val authorization = Identity.getAuthorizationClient(this)
+                    .getAuthorizationResultFromIntent(result.data)
+                completeDriveAuthorization(authorization)
+            } catch (error: ApiException) {
+                Log.e("ProjectDocDrive", "Drive authorization result failed: code=${error.statusCode}", error)
                 android.widget.Toast.makeText(
                     this,
-                    "Google Drive sign-in did not complete. Please check Google Play Services and try again.",
+                    "Google Drive authorization failed (${error.statusCode}: ${error.status.statusMessage ?: error.localizedMessage}).",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            } catch (error: Exception) {
+                Log.e("ProjectDocDrive", "Unable to process Drive authorization result", error)
+                android.widget.Toast.makeText(
+                    this,
+                    "Unable to complete Google Drive authorization: ${error.localizedMessage ?: "Unknown error"}",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
+        } else {
+            Log.w("ProjectDocDrive", "User did not complete the Google Drive permission request; resultCode=${result.resultCode}")
+            android.widget.Toast.makeText(
+                this,
+                "Google Drive permission was not granted. Your files remain saved on this phone.",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private fun completeDriveAuthorization(authorization: AuthorizationResult) {
+        val accessToken = authorization.accessToken
+        if (accessToken.isNullOrBlank()) {
+            android.widget.Toast.makeText(
+                this,
+                "Google did not return a Drive access token. Please reconnect Google Drive.",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
+        lifecycleScope.launch {
+            try {
+                // AuthorizationClient returns a Drive access token, not account details.
+                // Request the OIDC user-info scopes above and resolve the selected account
+                // separately so the existing Connected account indicator remains accurate.
+                val email = withContext(Dispatchers.IO) {
+                    val request = okhttp3.Request.Builder()
+                        .url("https://www.googleapis.com/oauth2/v3/userinfo")
+                        .header("Authorization", "Bearer $accessToken")
+                        .get()
+                        .build()
+                    okhttp3.OkHttpClient().newCall(request).execute().use { response ->
+                        val raw = response.body?.string().orEmpty()
+                        if (!response.isSuccessful) {
+                            throw IllegalStateException("Google account verification failed (${response.code}): $raw")
+                        }
+                        JSONObject(raw).optString("email")
+                    }
+                }
+                if (email.isBlank()) {
+                    throw IllegalStateException("Google did not return the authorized account email.")
+                }
+
+                driveAccount = email
+                prefs.edit()
+                    .putString("drive_account", email)
+                    .putBoolean("drive_authorization_required", false)
+                    .apply()
+                scheduleDriveSync()
+                android.widget.Toast.makeText(
+                    this@MainActivity,
+                    "Google Drive connected: $email",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            } catch (error: Exception) {
+                Log.e("ProjectDocDrive", "Drive token was granted but account verification or sync setup failed", error)
+                android.widget.Toast.makeText(
+                    this@MainActivity,
+                    "Google Drive authorization could not be completed: ${error.localizedMessage ?: "Unknown error"}",
                     android.widget.Toast.LENGTH_LONG
                 ).show()
             }
         }
     }
+
     private fun connectDrive() {
         try {
-            val options = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
-                .requestEmail()
-                .requestScopes(Scope("https://www.googleapis.com/auth/drive"))
+            // Google recommends separating app authentication from API authorization.
+            // Project DOC keeps its Supabase username/password login and asks Google
+            // only for the Drive permissions needed for file synchronization.
+            val requestedScopes = listOf(
+                Scope("https://www.googleapis.com/auth/drive"),
+                Scope("https://www.googleapis.com/auth/userinfo.email"),
+                Scope("https://www.googleapis.com/auth/userinfo.profile"),
+                Scope("openid")
+            )
+            val request = AuthorizationRequest.builder()
+                .setRequestedScopes(requestedScopes)
                 .build()
-            val client = GoogleSignIn.getClient(this, options)
-            driveSignIn.launch(client.signInIntent)
+
+            Identity.getAuthorizationClient(this)
+                .authorize(request)
+                .addOnSuccessListener { authorization ->
+                    if (authorization.hasResolution()) {
+                        val pendingIntent = authorization.pendingIntent
+                        if (pendingIntent == null) {
+                            Log.e("ProjectDocDrive", "Authorization requires user consent but returned no PendingIntent")
+                            android.widget.Toast.makeText(
+                                this,
+                                "Google requires additional permission, but no consent screen was returned. Please try again.",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
+                        } else {
+                            driveAuthorization.launch(
+                                IntentSenderRequest.Builder(pendingIntent.intentSender).build()
+                            )
+                        }
+                    } else {
+                        completeDriveAuthorization(authorization)
+                    }
+                }
+                .addOnFailureListener { error ->
+                    val apiError = error as? ApiException
+                    Log.e(
+                        "ProjectDocDrive",
+                        "AuthorizationClient.authorize failed; statusCode=${apiError?.statusCode}",
+                        error
+                    )
+                    android.widget.Toast.makeText(
+                        this,
+                        "Google Drive authorization failed" +
+                            (apiError?.let { " (${it.statusCode}: ${it.status.statusMessage})" }
+                                ?: ": ${error.localizedMessage}"),
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                }
         } catch (error: Exception) {
-            Log.e("ProjectDocDrive", "Unable to launch Google Drive sign-in", error)
+            Log.e("ProjectDocDrive", "Unable to start Google Drive authorization", error)
             android.widget.Toast.makeText(
                 this,
-                "Unable to open Google sign-in: ${error.localizedMessage ?: "Unknown error"}",
+                "Unable to start Google Drive authorization: ${error.localizedMessage ?: "Unknown error"}",
                 android.widget.Toast.LENGTH_LONG
             ).show()
         }
@@ -283,7 +357,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         resumeCounter++
-        if(prefs.getString("drive_account","").orEmpty().isNotBlank()) scheduleDriveSync()
+        if(prefs.getString("drive_account","").orEmpty().isNotBlank() && !prefs.getBoolean("drive_authorization_required", false)) scheduleDriveSync()
         if (webReady && webProfile != null) lifecycleScope.launch { refreshWebData() }
     }
 
