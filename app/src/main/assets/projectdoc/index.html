@@ -686,7 +686,7 @@
       const activePers = personnelOnly.filter(a => a.active).length;
       // The server metric is the authoritative count of synced submissions. Use it
       // as a fallback if any school/task card is still being hydrated locally.
-      const uploadedEvidence = Math.max(countAllFiles(), Number(state.metrics && state.metrics.uploaded || 0));
+      const uploadedEvidence = Math.max(countAllFiles(), state.files.length, Number(state.metrics && state.metrics.uploaded || 0));
       const filtered = state.schools.filter(s => `${s.project} ${s.lot} ${s.id} ${s.name}`.toLowerCase().includes(state.adminSearch.toLowerCase()));
       const perPage = 20;
       const totalPages = Math.max(1, Math.ceil(filtered.length / perPage));
@@ -922,27 +922,16 @@
         </div>`;
     }
 
-    function fieldSchoolsHTML() {
+    function fieldSchoolResultsHTML() {
       let list = state.schools.filter(s => `${s.project} ${s.lot} ${s.id} ${s.name}`.toLowerCase().includes(state.schoolSearch.toLowerCase()));
       if (state.schoolFilter === 'incomplete') list = list.filter(s => !isComplete(s, state.role));
       if (state.schoolFilter === 'submitted') list = list.filter(s => isComplete(s, state.role));
-
       const perPage = 20;
       const totalPages = Math.max(1, Math.ceil(list.length / perPage));
       if (state.schoolPage > totalPages) state.schoolPage = totalPages;
       const visible = list.slice((state.schoolPage - 1) * perPage, state.schoolPage * perPage);
       const cta = state.role === 'scanner' ? 'Start Scanning' : (state.role === 'field' ? 'Open School Tasks' : 'Start Photo Coverage');
-
       return `
-        <div class="curved-box">
-          <input class="input" style="margin-bottom:10px;" placeholder="Search Assigned Schools..." value="${state.schoolSearch}"
-            oninput="state.schoolSearch=this.value; state.schoolPage=1; renderContent();" />
-          <div class="filter-row">
-            <button class="filter-btn ${state.schoolFilter==='all'?'active':''}" onclick="state.schoolFilter='all'; state.schoolPage=1; renderContent();">All Schools</button>
-            <button class="filter-btn ${state.schoolFilter==='incomplete'?'active':''}" onclick="state.schoolFilter='incomplete'; state.schoolPage=1; renderContent();">Incomplete</button>
-            <button class="filter-btn ${state.schoolFilter==='submitted'?'active':''}" onclick="state.schoolFilter='submitted'; state.schoolPage=1; renderContent();">Submitted</button>
-          </div>
-        </div>
         <div class="list-stack">
           ${visible.map(s => {
             const c = getCounts(s);
@@ -960,10 +949,29 @@
         </div>
         ${totalPages > 1 ? `
           <div class="pager" style="padding:0 6px;">
-            <button class="mini-btn" ${state.schoolPage<=1?'disabled':''} onclick="state.schoolPage--; renderContent();">← Prev</button>
+            <button class="mini-btn" ${state.schoolPage<=1?'disabled':''} onclick="state.schoolPage--; document.getElementById('school-results').innerHTML=fieldSchoolResultsHTML();">← Prev</button>
             <span>Page ${state.schoolPage} of ${totalPages}</span>
-            <button class="mini-btn" ${state.schoolPage>=totalPages?'disabled':''} onclick="state.schoolPage++; renderContent();">Next →</button>
+            <button class="mini-btn" ${state.schoolPage>=totalPages?'disabled':''} onclick="state.schoolPage++; document.getElementById('school-results').innerHTML=fieldSchoolResultsHTML();">Next →</button>
           </div>` : ''}`;
+    }
+    window.updateSchoolSearch = function(value) {
+      state.schoolSearch = value;
+      state.schoolPage = 1;
+      const results = document.getElementById('school-results');
+      if (results) results.innerHTML = fieldSchoolResultsHTML();
+    };
+    function fieldSchoolsHTML() {
+      return `
+        <div class="curved-box">
+          <input class="input" style="margin-bottom:10px;" placeholder="Search Assigned Schools..." value="${esc(state.schoolSearch)}"
+            oninput="updateSchoolSearch(this.value)" />
+          <div class="filter-row">
+            <button class="filter-btn ${state.schoolFilter==='all'?'active':''}" onclick="state.schoolFilter='all'; state.schoolPage=1; renderContent();">All Schools</button>
+            <button class="filter-btn ${state.schoolFilter==='incomplete'?'active':''}" onclick="state.schoolFilter='incomplete'; state.schoolPage=1; renderContent();">Incomplete</button>
+            <button class="filter-btn ${state.schoolFilter==='submitted'?'active':''}" onclick="state.schoolFilter='submitted'; state.schoolPage=1; renderContent();">Submitted</button>
+          </div>
+        </div>
+        <div id="school-results">${fieldSchoolResultsHTML()}</div>`;
     }
 
     function fieldWorkHTML() {
