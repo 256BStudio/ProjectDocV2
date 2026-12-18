@@ -2,9 +2,11 @@ package com.projectdoc.v2
 
 import android.content.Context
 import android.net.Uri
-import com.google.android.gms.auth.GoogleAuthUtil
-import com.google.android.gms.auth.UserRecoverableAuthException
-import com.google.android.gms.auth.api.signin.GoogleSignIn
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
+import com.google.android.gms.tasks.Tasks
+import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.Dispatchers
@@ -35,8 +37,25 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
             val snapshotUris=(0 until queue.length()).map { queue.getJSONObject(it).optString("local_uri") }.toSet()
             val snapshotDeleteKeys=(0 until deletes.length()).map { deletes.getJSONObject(it).let { row -> "${row.optString("drive_file_id")}|${row.optString("submission_id")}" } }.toSet()
             if (queue.length() == 0 && deletes.length() == 0) return@withContext Result.success()
-            val account = GoogleSignIn.getLastSignedInAccount(applicationContext)?.account ?: return@withContext Result.failure()
-            val googleToken = GoogleAuthUtil.getToken(applicationContext, account, "oauth2:https://www.googleapis.com/auth/drive")
+            // Reacquire a short-lived Drive token through the modern AuthorizationClient.
+            // Previously granted scopes are returned without another consent screen.
+            val authorizationRequest = AuthorizationRequest.builder()
+                .setRequestedScopes(listOf(Scope("https://www.googleapis.com/auth/drive")))
+                .build()
+            val authorization = Tasks.await(
+                Identity.getAuthorizationClient(applicationContext).authorize(authorizationRequest)
+            )
+            if (authorization.hasResolution()) {
+                // A worker cannot display Google's consent UI. Ask the user to reconnect
+                // Drive from the app, where the PendingIntent can be presented safely.
+                prefs.edit().putBoolean("drive_authorization_required", true).apply()
+                Log.w("ProjectDocDrive", "Drive authorization requires user interaction; waiting for reconnect.")
+                return@withContext Result.failure()
+            }
+            val googleToken = authorization.accessToken
+                ?.takeIf { it.isNotBlank() }
+                ?: return@withContext Result.retry()
+            prefs.edit().putBoolean("drive_authorization_required", false).apply()
             var supabaseToken = prefs.getString("access_token", "").orEmpty()
             if (supabaseToken.isBlank()) return@withContext Result.retry()
             supabaseToken = refreshSupabaseToken(supabaseToken)
@@ -178,9 +197,8 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                     JSONArray(prefs.getString("delete_queue","[]")).length()>0
             }
             if (failed || remaining.length() > 0 || remainingDeletes.length() > 0 || moreWork) Result.retry() else Result.success()
-        } catch (_: UserRecoverableAuthException) {
-            Result.failure()
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            Log.e("ProjectDocDrive", "Drive synchronization failed while obtaining authorization or syncing files", error)
             Result.retry()
         }
     }
