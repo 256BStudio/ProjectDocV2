@@ -19,6 +19,7 @@
           border-top-color:#143B75;border-radius:50%;margin:0 auto 16px;animation:pd-sync-spin .8s linear infinite;}
         #projectdoc-data-refresh-overlay .sync-title{font-size:16px;font-weight:800;color:#071936;margin-bottom:6px;}
         #projectdoc-data-refresh-overlay .sync-message{font-size:12px;line-height:1.5;color:#52627A;}
+        @keyframes pd-sync-spin{to{transform:rotate(360deg)}}
       `;
       document.head.appendChild(style);
     }
