@@ -540,8 +540,8 @@ class MainActivity : ComponentActivity() {
                 if (sameTask(row)) matchingRows += row else completedKept.put(row)
             }
         } else {
-            for (i in 0 until pendingOld.length()) pendingOld.optJSONObject(i)?.let(pendingKept::put)
-            for (i in 0 until completedOld.length()) completedOld.optJSONObject(i)?.let(completedKept::put)
+            for (i in 0 until pendingOld.length()) pendingOld.optJSONObject(i)?.let { pendingKept.put(it) }
+            for (i in 0 until completedOld.length()) completedOld.optJSONObject(i)?.let { completedKept.put(it) }
         }
 
         // Reuse the existing Drive file for a recapture. Extra historical copies for
