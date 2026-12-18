@@ -584,9 +584,18 @@
     }
 
     function render() {
-      renderHeader();
-      // Keep navigation available even if one dashboard record has malformed data.
-      renderBottomNav();
+      // Render each shell region independently so a bad header or data record
+      // cannot take down the bottom navigation or leave the workspace unresponsive.
+      try {
+        renderHeader();
+      } catch (error) {
+        console.error('Project DOC header render failed:', error);
+      }
+      try {
+        renderBottomNav();
+      } catch (error) {
+        console.error('Project DOC navigation render failed:', error);
+      }
       try {
         renderContent();
       } catch (error) {
@@ -689,7 +698,7 @@
         ? [{ id:'overview', icon:'📊', label:'Overview' }, { id:'assign', icon:'📋', label:'Assign' }, { id:'accounts', icon:'👥', label:'Accounts' }, { id:'files', icon:'📁', label:'Files' }]
         : [{ id:'overview', icon:'📊', label:'Overview' }, { id:'schools', icon:'🏫', label:'Assigned Schools' }, { id:'work', icon: state.role==='scanner'?'📄':'📷', label:'Work' }];
       nav.innerHTML = items.map(it => `
-        <button type="button" class="nav-btn ${state.tab===it.id?'active':''}" data-nav-tab="${it.id}" onclick="window.switchTab('${it.id}')">
+        <button type="button" class="nav-btn ${state.tab===it.id?'active':''}" data-nav-tab="${it.id}" aria-current="${state.tab===it.id?'page':'false'}">
           <span class="nav-icon">${it.icon}</span><span>${it.label}</span>
         </button>`).join('');
     }
