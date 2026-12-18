@@ -10,6 +10,9 @@ import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
 import android.os.Bundle
 import android.view.WindowManager
+import android.view.OrientationEventListener
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -42,12 +45,36 @@ import java.io.File
 class ManualDocumentCaptureActivity : ComponentActivity() {
     private var capture: ImageCapture? = null
     private val pages = mutableListOf<File>()
+    var portraitPosition by mutableStateOf(false)
+        private set
+    private var orientationListener: OrientationEventListener? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         window.setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN, WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        WindowInsetsControllerCompat(window, window.decorView).isAppearanceLightNavigationBars = false
+        orientationListener = object : OrientationEventListener(this) {
+            override fun onOrientationChanged(orientation: Int) {
+                if (orientation == ORIENTATION_UNKNOWN) return
+                val valid = orientation >= 330 || orientation <= 30 || orientation in 150..210
+                if (portraitPosition != valid) portraitPosition = valid
+            }
+        }
         setContent { MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF1558D6))) { ManualDocumentCaptureScreen(this, intent.getIntExtra("page_limit", 20)) } }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        orientationListener?.enable()
+    }
+
+    override fun onPause() {
+        orientationListener?.disable()
+        super.onPause()
+    }
     }
 
     fun bind(view: PreviewView, onError: (String) -> Unit) {
@@ -56,7 +83,10 @@ class ManualDocumentCaptureActivity : ComponentActivity() {
             runCatching {
                 val provider = future.get()
                 val preview = Preview.Builder().build().also { it.setSurfaceProvider(view.surfaceProvider) }
-                val imageCapture = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY).build()
+                val imageCapture = ImageCapture.Builder()
+                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                    .setTargetRotation(view.display.rotation)
+                    .build()
                 capture = imageCapture
                 provider.unbindAll()
                 provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageCapture)
@@ -126,32 +156,100 @@ private fun ManualDocumentCaptureScreen(activity: ManualDocumentCaptureActivity,
         if (!granted) error = "Camera permission is required."
     }
     LaunchedEffect(permitted) { if (permitted) activity.bind(preview) { error = it } }
-    Column(Modifier.fillMaxSize().background(Color(0xFF071936))) {
-        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Manual Document Scan", color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, fontSize = 18.sp)
-                Text("$count of $pageLimit pages captured", color = Color(0xFFD7E2F2), fontSize = 12.sp)
-            }
-            TextButton(onClick = { activity.setResult(android.app.Activity.RESULT_CANCELED); activity.finish() }) { Text("Cancel", color = Color.White) }
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        if (permitted) {
+            // Preserve the entire camera frame; FIT_CENTER does not crop into or digitally zoom.
+            AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
         }
-        if (permitted) AndroidView(factory = { preview }, modifier = Modifier.weight(1f).fillMaxWidth())
-        else Column(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            Text(error.ifBlank { "Allow camera access to scan documents." }, color = Color.White)
-            Button(onClick = { permission.launch(Manifest.permission.CAMERA) }) { Text("Allow Camera") }
-        }
-        if (error.isNotBlank()) Text(error, color = Color(0xFFFFB4AB), modifier = Modifier.padding(horizontal = 16.dp))
-        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(onClick = { activity.removeLastPage(); count = activity.pageFiles().size }, enabled = count > 0, modifier = Modifier.weight(1f)) {
-                Icon(Icons.Default.Delete, contentDescription = null); Spacer(Modifier.width(4.dp)); Text("Remove Last")
+
+        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+            if (!permitted) {
+                Column(Modifier.align(Alignment.Center).padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(error.ifBlank { "Allow camera access to scan documents." }, color = Color.White)
+                    Button(onClick = { permission.launch(Manifest.permission.CAMERA) }) { Text("Allow Camera") }
+                }
+            } else {
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+                    Row(
+                        Modifier.fillMaxWidth().background(Color(0xD9071936), RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Manual Document Scan", color = Color.White,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, fontSize = 17.sp)
+                            Text("$count of $pageLimit pages captured • Full Frame • No Zoom",
+                                color = Color(0xFFD7E2F2), fontSize = 11.sp)
+                        }
+                        TextButton(onClick = { activity.setResult(android.app.Activity.RESULT_CANCELED); activity.finish() }) {
+                            Text("Cancel", color = Color.White)
+                        }
+                    }
+
+                    Column(
+                        Modifier.fillMaxWidth().background(Color(0xE6071936), RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (error.isNotBlank()) Text(error, color = Color(0xFFFFB4AB), fontSize = 11.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedButton(
+                                onClick = { activity.removeLastPage(); count = activity.pageFiles().size },
+                                enabled = count > 0 && !busy && activity.portraitPosition,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = null)
+                                Spacer(Modifier.width(4.dp))
+                                Text("Remove Last")
+                            }
+                            Button(
+                                onClick = {
+                                    if (activity.portraitPosition) {
+                                        busy = true
+                                        activity.capturePage { file ->
+                                            busy = false
+                                            if (file == null) error = "Capture failed."
+                                            else { count = activity.pageFiles().size; error = "" }
+                                        }
+                                    }
+                                },
+                                enabled = activity.portraitPosition && !busy && count < pageLimit,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                                else { Icon(Icons.Default.CameraAlt, contentDescription = null); Spacer(Modifier.width(4.dp)); Text("Capture Page") }
+                            }
+                        }
+                        Button(
+                            onClick = { if (activity.portraitPosition) activity.finishPdf() },
+                            enabled = activity.portraitPosition && count > 0 && !busy,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Finish PDF • $count Page(s)")
+                        }
+                    }
+                }
             }
-            Button(onClick = { busy = true; activity.capturePage { file -> busy = false; if (file == null) error = "Capture failed." else { count = activity.pageFiles().size; error = "" } } },
-                enabled = permitted && !busy && count < pageLimit, modifier = Modifier.weight(1f)) {
-                if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
-                else { Icon(Icons.Default.CameraAlt, contentDescription = null); Spacer(Modifier.width(4.dp)); Text("Capture Page") }
+
+            if (!activity.portraitPosition) {
+                Box(Modifier.fillMaxSize().background(Color(0xB8071936)), contentAlignment = Alignment.Center) {
+                    Column(
+                        modifier = Modifier.padding(28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("ROTATE YOUR PHONE", color = Color.White, fontSize = 18.sp,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold)
+                        Text(
+                            "Document Scanner requires Portrait orientation. Capture, Remove, and Finish PDF are locked until your phone is upright.",
+                            color = Color(0xFFE7EDF7), fontSize = 13.sp,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                    }
+                }
             }
-        }
-        Button(onClick = { activity.finishPdf() }, enabled = count > 0, modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 14.dp)) {
-            Text("Finish PDF • $count Page(s)")
         }
     }
 }
