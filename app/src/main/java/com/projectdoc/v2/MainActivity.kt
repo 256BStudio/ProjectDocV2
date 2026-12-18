@@ -194,31 +194,34 @@ class MainActivity : ComponentActivity() {
     private val driveAuthorization = registerForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
-        if (result.resultCode == RESULT_OK) {
-            try {
-                val authorization = Identity.getAuthorizationClient(this)
-                    .getAuthorizationResultFromIntent(result.data)
-                completeDriveAuthorization(authorization)
-            } catch (error: ApiException) {
-                Log.e("ProjectDocDrive", "Drive authorization result failed: code=${error.statusCode}", error)
-                android.widget.Toast.makeText(
-                    this,
-                    "Google Drive authorization failed (${error.statusCode}: ${error.status.statusMessage ?: error.localizedMessage}).",
-                    android.widget.Toast.LENGTH_LONG
-                ).show()
-            } catch (error: Exception) {
-                Log.e("ProjectDocDrive", "Unable to process Drive authorization result", error)
-                android.widget.Toast.makeText(
-                    this,
-                    "Unable to complete Google Drive authorization: ${error.localizedMessage ?: "Unknown error"}",
-                    android.widget.Toast.LENGTH_LONG
-                ).show()
+        try {
+            // Google Identity's AuthorizationClient returns its result in the intent.
+            // Do not gate parsing on Android RESULT_OK: the authorization API's
+            // documented flow extracts the AuthorizationResult directly from data.
+            val authorization = Identity.getAuthorizationClient(this)
+                .getAuthorizationResultFromIntent(result.data)
+            completeDriveAuthorization(authorization)
+        } catch (error: ApiException) {
+            Log.e(
+                "ProjectDocDrive",
+                "Drive authorization response could not be parsed; activityResultCode=${result.resultCode}, statusCode=${error.statusCode}, statusMessage=${error.status.statusMessage}",
+                error
+            )
+            val message = when (error.statusCode) {
+                13 -> "Google Drive permission was cancelled or denied. Please approve the requested Drive access."
+                12501 -> "Google Drive permission was cancelled."
+                else -> "Google Drive authorization failed (${error.statusCode}: ${error.status.statusMessage ?: error.localizedMessage})."
             }
-        } else {
-            Log.w("ProjectDocDrive", "User did not complete the Google Drive permission request; resultCode=${result.resultCode}")
+            android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
+        } catch (error: Exception) {
+            Log.e(
+                "ProjectDocDrive",
+                "Unable to process Drive authorization response; activityResultCode=${result.resultCode}",
+                error
+            )
             android.widget.Toast.makeText(
                 this,
-                "Google Drive permission was not granted. Your files remain saved on this phone.",
+                "Unable to complete Google Drive authorization: ${error.localizedMessage ?: "Unknown error"}",
                 android.widget.Toast.LENGTH_LONG
             ).show()
         }
